@@ -31,18 +31,21 @@ import sqlite3
 import logging
 import uuid
 import os
+import time
+import threading
+from collections import defaultdict, deque
 from dotenv import load_dotenv
 
 
 from datetime import date
 from flask import Flask, render_template, request, jsonify, g, session, redirect, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
+load_dotenv()
 logging.basicConfig(
-    filename='security.log',
+    filename=os.environ.get('LOG_FILE', 'security.log'),
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
-load_dotenv()
 app = Flask(__name__)
 app.secret_key = os.environ['SECRET_KEY']
 DATABASE = 'instance/company.db'
@@ -222,21 +225,124 @@ def init_db():
     db.close()
 
 
+# ── Hardening switch + auto-lockout ────────────────────────────────────────────
+# HARDENING=on  -> after LOCKOUT_THRESHOLD denied access attempts within
+#                  LOCKOUT_WINDOW_MINUTES, the client IP and the account are
+#                  locked for LOCKOUT_MINUTES (every request is refused).
+# HARDENING=off -> no lockout; the app behaves exactly as before.
+# Locks live in memory, so restarting the app clears them.
+
+HARDENING          = os.environ.get('HARDENING', 'off').strip().lower() in ('on', '1', 'true', 'yes')
+LOCKOUT_THRESHOLD  = int(os.environ.get('LOCKOUT_THRESHOLD', '3'))
+LOCKOUT_WINDOW_SEC = float(os.environ.get('LOCKOUT_WINDOW_MINUTES', '5')) * 60
+LOCKOUT_SEC        = float(os.environ.get('LOCKOUT_MINUTES', '15')) * 60
+
+_lock_guard    = threading.Lock()
+_denials       = defaultdict(deque)   # key -> timestamps of recent denied attempts
+_locked_until  = {}                   # key -> unix time the lock expires
+# keys look like ('ip', '127.0.0.1') or ('user', 'alyaa')
+
+
+def client_ip():
+    return request.remote_addr or 'unknown'
+
+
+def _lock_keys(ip, user):
+    keys = [('ip', ip)]
+    if user and user != 'anonymous':
+        keys.append(('user', user))
+    return keys
+
+
+def is_locked(ip, user):
+    """True if this IP or this account is currently locked (HARDENING only)."""
+    if not HARDENING:
+        return False
+    now = time.time()
+    with _lock_guard:
+        for key in _lock_keys(ip, user):
+            until = _locked_until.get(key)
+            if until and until > now:
+                return True
+            if until:                       # lock expired -> forget it
+                _locked_until.pop(key, None)
+    return False
+
+
+def register_denied_attempt(ip, user):
+    """Count one denied attempt; lock the IP/account when the threshold is hit.
+
+    Teammates can call this from other places (e.g. failed logins) if their
+    hardening rule should also lead to a lockout.
+    """
+    if not HARDENING:
+        return
+    now = time.time()
+    with _lock_guard:
+        for key in _lock_keys(ip, user):
+            q = _denials[key]
+            q.append(now)
+            while q and now - q[0] > LOCKOUT_WINDOW_SEC:
+                q.popleft()
+            if len(q) >= LOCKOUT_THRESHOLD and _locked_until.get(key, 0) <= now:
+                _locked_until[key] = now + LOCKOUT_SEC
+                q.clear()
+                logging.warning("ACCOUNT_LOCKED | user=%s | ip=%s | locked=%s:%s | minutes=%g",
+                                user, ip, key[0], key[1], LOCKOUT_SEC / 60)
+
+
+def log_unauthorized(reason):
+    """Log a denied access attempt (always) and feed the lockout counter."""
+    user = session.get('username') or 'anonymous'
+    ip = client_ip()
+    logging.warning(
+        "UNAUTHORIZED_ACCESS | user=%s | ip=%s | method=%s | endpoint=%s | reason=%s | result=DENIED",
+        user, ip, request.method, request.path, reason
+    )
+    register_denied_attempt(ip, user)
+
+
+def locked_response():
+    user = session.get('username')
+    if request.endpoint == 'login' and request.method == 'POST':
+        user = request.form.get('username', '').strip().lower() or user
+    logging.warning("ACCESS_BLOCKED_LOCKED | user=%s | ip=%s | method=%s | endpoint=%s | result=BLOCKED",
+                    user or 'anonymous', client_ip(), request.method, request.path)
+    msg = 'Too many denied access attempts: this account/IP is temporarily locked'
+    if request.endpoint == 'login':
+        return render_template('login.html', error=msg), 403
+    return jsonify({'error': msg, 'status': 'LOCKED'}), 403
+
+
 # ── Access control (runs before every request) ─────────────────────────────────
 
 @app.before_request
 def check_access():
-    # login page and css/js files are open to everyone
-    if request.endpoint in ('login', 'static'):
+    # css/js files are always served
+    if request.endpoint == 'static':
+        return None
+
+    # 0) HARDENING: refuse everything from a locked IP / account
+    if HARDENING:
+        user = session.get('username')
+        if request.endpoint == 'login' and request.method == 'POST':
+            user = request.form.get('username', '').strip().lower()
+        if is_locked(client_ip(), user):
+            return locked_response()
+
+    # login page is open to everyone
+    if request.endpoint == 'login':
         return None
 
     # 1) must be logged in
     if 'user_id' not in session:
         if request.path.startswith('/api/'):
+            log_unauthorized('not_logged_in')
             return jsonify({'error': 'Please log in first'}), 401
         return redirect(url_for('login'))
 
     # 2) only admins may add / edit / delete (POST, PUT, DELETE)
+    #    (data-tampering logging/hardening for this check is Youssef's part)
     if request.path.startswith('/api/') and request.method != 'GET' \
             and session.get('role') != 'admin':
         return jsonify({'error': 'Admins only: employees have read-only access'}), 403
@@ -368,12 +474,7 @@ def get_employees():
 def get_confidential_employees():
 
     if session.get('role') != 'admin':
-        logging.warning(
-            "UNAUTHORIZED_ACCESS | user=%s | endpoint=%s | result=DENIED",
-            session.get('username'),
-            request.path
-        )
-
+        log_unauthorized('not_admin')
         return jsonify({
             'error': 'Access denied: confidential records',
             'status': 'DENIED'
@@ -500,11 +601,7 @@ def get_dependents():
 @app.route('/api/dependents/confidential', methods=['GET'])
 def get_confidential_dependents():
     if session.get('role') != 'admin':
-        logging.warning(
-            "UNAUTHORIZED_ACCESS | user=%s | endpoint=%s | result=DENIED",
-            session.get('username'),
-            request.path
-        )
+        log_unauthorized('not_admin')
         return jsonify({
             'error': 'Access denied: confidential dependents',
             'status': 'DENIED'
@@ -542,5 +639,8 @@ if __name__ == '__main__':
     import os
     os.makedirs('instance', exist_ok=True)
     init_db()
+    logging.info("APP_START | hardening=%s | lockout_threshold=%d | lockout_minutes=%g",
+                 'on' if HARDENING else 'off', LOCKOUT_THRESHOLD, LOCKOUT_SEC / 60)
+    print(f" * HARDENING is {'ON' if HARDENING else 'OFF'}")
     app.run(debug=False)
     

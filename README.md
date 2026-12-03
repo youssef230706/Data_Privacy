@@ -1,240 +1,245 @@
-# Employee Management System
+# Data Privacy Project: Breach Simulation on an Employee Management System
 
-A full-stack web application for managing employees, departments, projects, and dependents within an organisation. Built with a Python Flask REST API backend and a single-page frontend using vanilla HTML, CSS, and JavaScript.
+Course project (Data Privacy, CSCN26H). We take a small Flask **Employee Management System** that holds fake employee data, attack it in three ways, detect the attacks in the logs, harden the app and back up the data.
 
----
+| Part | Owner | Attack script | Detection rule | Hardening |
+|------|-------|---------------|----------------|-----------|
+| Unauthorized access | Alyaa | `unauthorized_access.py` | `rule_unauthorized_access` in `detect.py` | auto-lock IP/account (HARDENING) |
+| Brute force | Habiba | `brute_force.py` | `rule_brute_force` (TODO) | TODO |
+| Data tampering | Youssef | `data_tamper.py` | `rule_data_tampering` (TODO) | TODO |
 
-## Table of Contents
-
-- [Overview](#overview)
-- [Features](#features)
-- [Tech Stack](#tech-stack)
-- [Project Structure](#project-structure)
-- [Database Schema](#database-schema)
-- [API Reference](#api-reference)
-- [Getting Started](#getting-started)
-- [Usage](#usage)
-- [Known Limitations](#known-limitations)
-- [Roadmap](#roadmap)
-- [Author](#author)
+> Only run the attack scripts against **your own local copy** (`http://127.0.0.1:5000`). All data is fake.
 
 ---
 
-## Overview
-
-This system provides a centralised interface for HR and administrative tasks. It supports full CRUD operations across four entities — Employees, Departments, Projects, and Dependents — with a live dashboard summarising key metrics via interactive charts.
-
-The application runs entirely locally using SQLite and requires no external database setup. On first launch, the database is auto-created and seeded with sample data.
-
----
-
-## Features
-
-**Dashboard**
-- KPI cards showing total employees, departments, projects, and dependents
-- Donut chart: employee distribution by department
-- Bar chart: project budgets by department
-- Recent employees list
-
-**Employees**
-- Add, edit (double-click row), and delete employee records
-- Fields: name, email, phone, salary, department
-- Sortable by any column
-
-**Departments**
-- Create and manage departments with budget tracking
-- Live employee count per department
-
-**Projects**
-- Track projects with status labels: Active, Completed, On Hold
-- Fields: name, budget, department, start date, end date
-
-**Dependents**
-- Link dependents to employees
-- Fields: name, relationship, date of birth
-
----
-
-## Tech Stack
-
-| Layer      | Technology                        |
-|------------|-----------------------------------|
-| Backend    | Python 3.7+, Flask                |
-| Frontend   | HTML5, CSS3, Vanilla JavaScript   |
-| Database   | SQLite (via Python `sqlite3`)     |
-| Charts     | HTML5 Canvas API                  |
-| Architecture | Single-Page Application (SPA)  |
-
-No external frontend frameworks or ORMs are used.
-
----
-
-## Project Structure
+## Project structure
 
 ```
-employeeManagementSystem/
-├── app.py                  # Flask app — all routes and database logic
-├── instance/
-│   └── company.db          # SQLite database (auto-created on first run)
-├── templates/
-│   └── index.html          # SPA shell
-└── static/
-    ├── css/
-    │   └── style.css       # Dark-themed global styles
-    └── js/
-        └── app.js          # All frontend logic and API calls
+app.py                  Flask app: login, roles, access control, security logging, HARDENING switch
+unauthorized_access.py  Attack: requests protected data without permission      (Alyaa)
+brute_force.py          Attack: password guessing                                (Habiba)
+data_tamper.py          Attack: modifies / deletes employee records              (Youssef)
+normal_traffic.py       Normal employee browsing (baseline: should give 0 alerts)
+detect.py               Reads security.log, writes alerts.log (LOW / MEDIUM / HIGH)
+backup.py               Timestamped DB backup + SHA-256 hash, optional schedule (RPO)
+.env.example            Template for .env (copy it, then edit)
+templates/, static/     Web UI (login page + single-page app)
+instance/company.db     SQLite database (auto-created, not committed)
+security.log            App/security log (not committed)
+alerts.log              Output of detect.py (not committed)
+backups/                Output of backup.py (not committed)
 ```
 
 ---
 
-## Database Schema
+## Setup
 
-```
-departments
-  id (TEXT, PK), name, budget, created_at
+Requires Python 3.9+.
 
-employees
-  id (TEXT, PK), first_name, last_name, email (UNIQUE),
-  phone, salary, department_id (FK → departments), created_at
-
-projects
-  id (TEXT, PK), name, budget, status, department_id (FK → departments),
-  start_date, end_date, created_at
-
-dependents
-  id (TEXT, PK), name, relationship, dob,
-  employee_id (FK → employees), created_at
-```
-
-Foreign keys are enforced via `PRAGMA foreign_keys = ON`. IDs use UUID4.
-
----
-
-## API Reference
-
-All endpoints accept and return JSON.
-
-### Departments
-
-| Method | Endpoint                    | Description          |
-|--------|-----------------------------|----------------------|
-| GET    | `/api/departments`          | List all departments |
-| POST   | `/api/departments`          | Create a department  |
-| PUT    | `/api/departments/<id>`     | Update a department  |
-| DELETE | `/api/departments/<id>`     | Delete a department  |
-
-### Employees
-
-| Method | Endpoint                  | Description        |
-|--------|---------------------------|--------------------|
-| GET    | `/api/employees`          | List all employees |
-| POST   | `/api/employees`          | Add an employee    |
-| PUT    | `/api/employees/<id>`     | Update an employee |
-| DELETE | `/api/employees/<id>`     | Delete an employee |
-
-### Projects
-
-| Method | Endpoint                 | Description       |
-|--------|--------------------------|-------------------|
-| GET    | `/api/projects`          | List all projects |
-| POST   | `/api/projects`          | Create a project  |
-| PUT    | `/api/projects/<id>`     | Update a project  |
-| DELETE | `/api/projects/<id>`     | Delete a project  |
-
-### Dependents
-
-| Method | Endpoint                   | Description          |
-|--------|----------------------------|----------------------|
-| GET    | `/api/dependents`          | List all dependents  |
-| POST   | `/api/dependents`          | Add a dependent      |
-| PUT    | `/api/dependents/<id>`     | Update a dependent   |
-| DELETE | `/api/dependents/<id>`     | Delete a dependent   |
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Python 3.7 or higher
-- pip
-
-### Installation
-
-**1. Clone the repository**
 ```bash
-git clone https://github.com/ShubDeshmukh2006/employeeManagementSystem.git
-cd employeeManagementSystem
-```
-
-**2. Create and activate a virtual environment**
-```bash
-python -m venv venv
-
+python -m venv .venv
 # Windows
-venv\Scripts\activate
-
+.venv\Scripts\activate
 # macOS / Linux
-source venv/bin/activate
+source .venv/bin/activate
+
+pip install -r requirements.txt
+
+# create your local settings file
+copy .env.example .env        # Windows
+cp .env.example .env          # macOS / Linux
 ```
 
-**3. Install dependencies**
-```bash
-pip install flask
-```
+Then edit `.env` and set `SECRET_KEY` to any long random string.
 
-**4. Run the application**
+### Settings (`.env`)
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `SECRET_KEY` | (required) | Flask session secret |
+| `HARDENING` | `off` | `on` = auto-lock after repeated denied access; `off` = original behaviour |
+| `LOCKOUT_THRESHOLD` | `3` | denied attempts that trigger a lock |
+| `LOCKOUT_WINDOW_MINUTES` | `5` | the attempts must happen within this window |
+| `LOCKOUT_MINUTES` | `15` | how long the IP/account stays locked |
+| `LOG_FILE` | `security.log` | log the app writes and `detect.py` reads |
+| `DB_PATH` | `instance/company.db` | database that `backup.py` copies |
+| `BACKUP_DIR` | `backups` | where backups go |
+| `BACKUP_INTERVAL_MINUTES` | `15` | scheduled backup interval = our **RPO** |
+
+A variable that is already set in the shell overrides `.env`, which is handy for quick before/after demos.
+
+---
+
+## Running the app
+
 ```bash
 python app.py
 ```
 
-**5. Open in browser**
+Open http://127.0.0.1:5000. The database is created and seeded on first run.
+
+| Username | Password | Role |
+|----------|----------|------|
+| `admin` | `admin123` | admin (full access, can edit) |
+| `alyaa`, `habiba`, `youssef`, `yahia`, `mostafa` | `<name>123` | employee (read-only, no confidential data) |
+
+To reset the data, stop the app, delete `instance/company.db` and start it again.
+
+### Access control
+
+- Not logged in: every `/api/...` request gets **401** and is logged.
+- Employees can read but cannot `POST/PUT/DELETE` (**403**).
+- `/api/employees/confidential` and `/api/dependents/confidential` are admin-only (**403** for employees).
+
+Every denied access is logged with the client IP:
+
 ```
-http://127.0.0.1:5000
+2026-12-03 23:35:45,320 - WARNING - UNAUTHORIZED_ACCESS | user=alyaa | ip=127.0.0.1 | method=GET | endpoint=/api/employees/confidential | reason=not_admin | result=DENIED
 ```
 
-The database (`instance/company.db`) is created automatically on first run, seeded with 6 departments, 9 employees, 9 projects, and 8 dependents.
+---
 
-To reset the database, stop the server, delete `instance/company.db`, and restart.
+## Attacks
+
+Start the app first (`python app.py`), then run the attack in a second terminal.
+
+### Unauthorized access (Alyaa)
+
+```bash
+python unauthorized_access.py              # phase 1 + phase 2
+python unauthorized_access.py --phase 1    # only: no login, probe the API directly (401)
+python unauthorized_access.py --phase 2    # only: logged in as employee, request admin-only data (403)
+```
+
+Options: `--user`, `--password`, `--repeat`, `--delay`.
+
+### Brute force (Habiba)
+
+```bash
+python brute_force.py [username]
+```
+
+### Data tampering (Youssef)
+
+```bash
+python data_tamper.py              # as an employee (should be blocked)
+python data_tamper.py --as-admin   # with stolen admin credentials (succeeds)
+```
 
 ---
 
-## Usage
+## Normal traffic
 
-Navigate using the sidebar:
+```bash
+python normal_traffic.py             # realistic pauses (1-4 s between clicks)
+python normal_traffic.py --fast      # short pauses, for testing
+python normal_traffic.py --rounds 5
+```
 
-- **Dashboard** — Overview of all key metrics and charts
-- **Employees** — Manage employee records; double-click any row to edit inline
-- **Departments** — Manage departments and their budgets
-- **Projects** — Track project status and budgets
-- **Dependents** — Manage employee dependents
+This script simulates employees and the admin logging in correctly and browsing the same pages the web UI loads. Running `detect.py` afterwards must give **0 alerts** (no false positives).
 
----
-
-## Known Limitations
-
-- No user authentication or session management
-- No role-based access control
-- SQLite is not suitable for concurrent multi-user production use
-- No input sanitisation beyond basic validation
-- No unit or integration tests
+New normal behaviours are functions added to the `BEHAVIOURS` list. Placeholders are already in the file for normal logins with typos (Habiba) and normal admin edits (Youssef).
 
 ---
 
-## Roadmap
+## Detection: `detect.py`
 
-- [ ] User authentication with session management
-- [ ] Role-based access (Admin, HR, Viewer)
-- [ ] Export to CSV and PDF
-- [ ] Full-text search and advanced filtering
-- [ ] Leave and attendance tracking
-- [ ] REST API documentation (Swagger / OpenAPI)
-- [ ] Unit tests with pytest
+```bash
+python detect.py                                   # reads security.log, writes alerts.log
+python detect.py --since "2026-12-03 10:00:00"     # ignore older log lines
+python detect.py --log other.log --out other_alerts.log
+```
+
+Each alert is one line in `alerts.log`:
+
+```
+time | ip | user | severity | rule | details
+2026-12-03 23:35:45 | 127.0.0.1 | alyaa | LOW    | unauthorized_access | denied access to /api/employees/confidential (not_admin)
+2026-12-03 23:35:45 | 127.0.0.1 | alyaa | MEDIUM | unauthorized_access | 3 denied attempts within 5 min (latest: /api/employees/confidential)
+```
+
+Severity: **LOW < MEDIUM < HIGH**.
+
+| Rule | Condition | Severity |
+|------|-----------|----------|
+| unauthorized_access | 1 denied access attempt | LOW |
+| unauthorized_access | 3 or more denied attempts from the same IP + user within 5 minutes (one MEDIUM per burst) | MEDIUM |
+| brute_force | TODO (Habiba) | |
+| data_tampering | TODO (Youssef) | |
+
+To add a rule, write `def rule_xxx(events): return [Alert(...), ...]` and add it to `RULES`. Each event has `.time`, `.name` (e.g. `LOGIN_FAILED`), `.ip`, `.user` and `.fields`.
 
 ---
 
-## Author
+## Hardening switch (before/after)
 
-**Shubham Deshmukh**
+| | `HARDENING=off` (before) | `HARDENING=on` (after) |
+|---|---|---|
+| Denied request | refused + logged | refused + logged |
+| Repeated denials | attacker can keep trying forever | after 3 denials in 5 min the **IP and account are locked** for 15 min |
+| While locked | n/a | every request, including login, gets `403 LOCKED` (`ACCESS_BLOCKED_LOCKED` in the log) |
 
-GitHub: [ShubDeshmukh2006](https://github.com/ShubDeshmukh2006)
+The lock is logged as `ACCOUNT_LOCKED`. Locks are kept in memory, so restarting the app clears them.
+
+Note: in the local demo all traffic comes from `127.0.0.1`, so a locked IP also blocks normal users until you restart the app.
+
+---
+
+## Backups: `backup.py`
+
+```bash
+python backup.py                          # one backup now
+python backup.py --schedule               # backup now, then every 15 min (Ctrl+C to stop)
+python backup.py --schedule --interval 5  # custom interval in minutes
+```
+
+Each backup creates `backups/company_YYYYMMDD_HHMMSS.db` plus a `.sha256` file in `sha256sum` format. Check a backup with:
+
+```bash
+cd backups && sha256sum -c company_20261203_233621.db.sha256
+```
+
+The copy uses SQLite's online backup API, so it is safe while the app is running. The schedule interval is our **RPO** (at most 15 minutes of data can be lost). Change it with `BACKUP_INTERVAL_MINUTES` in `.env` or `--interval`.
+
+---
+
+## Demo: unauthorized access (before/after)
+
+```bash
+# BEFORE (no hardening)
+set HARDENING=off & python app.py           # terminal 1 (Windows cmd; PowerShell: $env:HARDENING="off"; python app.py)
+python normal_traffic.py --fast             # terminal 2
+python detect.py                            #   -> 0 alerts
+python unauthorized_access.py               #   -> 11 DENIED, attacker never stopped
+python detect.py                            #   -> LOW + MEDIUM alerts
+
+# AFTER (hardening) - stop the app (Ctrl+C) and restart it
+set HARDENING=on & python app.py
+python unauthorized_access.py --phase 2     #   -> 3 DENIED, then LOCKED
+python detect.py
+```
+
+---
+
+## Database schema
+
+```
+departments (id, name, budget, created_at)
+employees   (id, first_name, last_name, email UNIQUE, phone, salary, department_id → departments, created_at)
+projects    (id, name, budget, status, department_id → departments, start_date, end_date, created_at)
+dependents  (id, employee_id → employees, name, relationship, date_of_birth, created_at)
+users       (id, username UNIQUE, password_hash, role 'admin'|'employee', employee_id → employees)
+```
+
+## API
+
+| Method | Endpoint | Who |
+|--------|----------|-----|
+| GET | `/api/me` | logged in |
+| GET | `/api/employees`, `/api/departments`, `/api/projects`, `/api/dependents` | logged in (employees see limited data) |
+| GET | `/api/employees/confidential`, `/api/dependents/confidential` | admin only |
+| POST / PUT / DELETE | `/api/<entity>[/<id>]` | admin only |
+
+---
+
+Based on the Employee Management System by Shubham Deshmukh ([ShubDeshmukh2006](https://github.com/ShubDeshmukh2006)).

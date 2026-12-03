@@ -36,3 +36,6 @@ security.log
 # Local database
 instance/
 *.db
+
+# Database backups (backup.py)
+backups/
