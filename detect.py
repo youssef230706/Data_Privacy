@@ -134,9 +134,67 @@ def rule_unauthorized_access(events):
     return alerts
 
 
-# Brute force (Habiba) — TODO: e.g. based on LOGIN_FAILED events
+# Brute force (Habiba)
+BF_WINDOW = timedelta(seconds=60)
+BF_THRESHOLD = 5
+
+
 def rule_brute_force(events):
-    return []
+    """Password guessing against one account.
+
+    Threshold: 5 failed logins for the same account from the same IP within
+    60 seconds. A real user who mistypes makes 1-2 mistakes (normal_traffic.py),
+    so 5 keeps a safe margin; brute_force.py makes ~12 failures in about a second.
+
+    - 5+ failed logins from the same IP/user in 60 sec          -> MEDIUM
+      (one MEDIUM per burst; further failures are folded into it)
+    - a LOGIN_SUCCESS for that same IP/user right after a burst -> HIGH
+      (the password was guessed: account likely compromised)
+
+    With HARDENING=on the lockout refuses login attempts after a few failures;
+    those refused attempts (ACCESS_BLOCKED_LOCKED on /login) still count here,
+    so the attack is detected even while it is being blocked.
+    """
+    alerts = []
+    recent = defaultdict(deque)     # (ip, user) -> times of failed logins inside the window
+    burst = {}                      # (ip, user) -> failures counted in the current MEDIUM burst
+
+    for e in events:
+        is_fail = e.name == "LOGIN_FAILED"
+        is_blocked = (e.name == "ACCESS_BLOCKED_LOCKED"
+                      and e.fields.get("endpoint") == "/login"
+                      and e.fields.get("method") == "POST")
+        is_success = e.name == "LOGIN_SUCCESS"
+        if not (is_fail or is_blocked or is_success):
+            continue
+
+        key = (e.ip, e.user)
+        q = recent[key]
+        while q and e.time - q[0] > BF_WINDOW:
+            q.popleft()
+        if not q:
+            burst.pop(key, None)    # quiet for 60s: the previous burst is over
+
+        if is_success:
+            # escalate only if the success comes during / right after a burst
+            if key in burst:
+                alerts.append(Alert(e.time, e.ip, e.user, HIGH, "brute_force",
+                                    f"login SUCCEEDED after {burst[key]} failed attempts "
+                                    f"- account likely compromised"))
+            q.clear()               # a successful login resets the counter
+            burst.pop(key, None)
+            continue
+
+        q.append(e.time)
+        if key in burst:
+            burst[key] += 1         # same burst: no new alert
+        elif len(q) >= BF_THRESHOLD:
+            burst[key] = len(q)
+            note = " (lockout is already blocking them)" if is_blocked else ""
+            alerts.append(Alert(e.time, e.ip, e.user, MEDIUM, "brute_force",
+                                f"{len(q)} failed login attempts within 60s{note} "
+                                f"- possible brute force"))
+    return alerts
 
 
 # Data tampering (Youssef)

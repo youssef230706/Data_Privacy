@@ -5,8 +5,7 @@
 synthetic data. This runbook covers the three incidents we simulate: **brute force**,
 **unauthorized access**, and **data tampering** (modification / deletion of records).
 
-> Draft owner: Youssef. Roles and the communications plan are below; **RTO is left blank
-> for us to fill in after we measure a real restore** (see step 5 and `restore.py`).
+> Draft: Youssef. RTO measured and filled in by Habiba with `verify_restore.py` (Dec 4, 2026).
 
 ---
 
@@ -15,7 +14,7 @@ synthetic data. This runbook covers the three incidents we simulate: **brute for
 | Objective | Value | Where it comes from |
 |---|---|---|
 | **RPO** (max data loss) | **15 minutes** | `backup.py --schedule` backs up every 15 min (`BACKUP_INTERVAL_MINUTES` in `.env`) |
-| **RTO** (max time to recover) | **______ (to fill in)** | Measure the real restore time with `restore.py` / `verify_restore.py` and record it here |
+| **RTO** (max time to recover) | **15 minutes** | Measured technical restore + verification with `verify_restore.py`: **0.01 s**. The rest of the 15 min is people time: run `detect.py`, confirm the alert, turn on hardening, pick a clean backup, restore, restart the app |
 
 ---
 
@@ -23,11 +22,11 @@ synthetic data. This runbook covers the three incidents we simulate: **brute for
 
 | Role | Owner | Responsibility during an incident |
 |---|---|---|
-| Incident Lead | ______ | Declares the incident, coordinates the team, makes the call to restore |
+| Incident Lead | **Habiba** | Declares the incident, coordinates the team, makes the call to restore |
 | Detection & Analysis | **Youssef / Habiba** | Run `detect.py`, read `alerts.log`, confirm severity and scope |
 | Containment & Access Control | **Alyaa** | Turn on `HARDENING`, confirm the attacker IP/account is locked |
 | Backup & Recovery | **Youssef (restore) / Alyaa (backups)** | Verify a clean backup exists, run `restore.py`, confirm data is back |
-| Communications | ______ | Notify the team/supervisor; in a real breach, notify affected people + authority |
+| Communications | **Youssef** | Notify the team/supervisor; in a real breach, notify affected people + authority |
 
 ---
 
@@ -36,7 +35,7 @@ synthetic data. This runbook covers the three incidents we simulate: **brute for
 | Severity | Example alerts |
 |---|---|
 | **LOW** | a single denied access attempt |
-| **MEDIUM** | 3+ denied access attempts in 5 min; **any blocked write** (`WRITE_DENIED`) |
+| **MEDIUM** | **5+ failed logins for one account from one IP in 60s** (`brute_force`); 3+ denied access attempts in 5 min; **any blocked write** (`WRITE_DENIED`) |
 | **HIGH** | login success right after a brute-force burst; **3+ record changes in 60s** (`data_tampering`) |
 
 Act immediately on **HIGH**. Treat clusters of **MEDIUM** as an attack in progress.
@@ -88,7 +87,12 @@ Act immediately on **HIGH**. Treat clusters of **MEDIUM** as an attack in progre
   ```
   python restore.py
   ```
-- **Record the restore time it prints as the RTO** in the table above.
+- Or run the full check, which shows the damage, restores, confirms every table matches the
+  backup (`DATA RECOVERED`) and times it:
+  ```
+  python verify_restore.py
+  ```
+  Our measured time: **0.01 s**, well inside the 15-minute RTO.
 - Restart the app and confirm the data is back.
 
 ### 6. Post-incident
@@ -117,7 +121,7 @@ Act immediately on **HIGH**. Treat clusters of **MEDIUM** as an attack in progre
 | Task | Command |
 |---|---|
 | Run detection | `python detect.py` |
-| Simulate brute force (Habiba) | `python brute_force.py` |
+| Simulate brute force (Habiba) | `python brute_force.py habiba` |
 | Simulate unauthorized access (Alyaa) | `python unauthorized_access.py` |
 | Simulate data tampering (Youssef) | `python data_tamper.py --as-admin` |
 | Normal/benign traffic (baseline) | `python normal_traffic.py` |
@@ -125,4 +129,6 @@ Act immediately on **HIGH**. Treat clusters of **MEDIUM** as an attack in progre
 | Scheduled backups (RPO = 15 min) | `python backup.py --schedule` |
 | List backups | `python restore.py --list` |
 | Recover from newest backup | `python restore.py` |
+| Restore + verify + time it (RTO) | `python verify_restore.py` |
+| Show damage only (no restore) | `python verify_restore.py --check-only` |
 | Turn on hardening | set `HARDENING=on` in `.env`, restart the app |
