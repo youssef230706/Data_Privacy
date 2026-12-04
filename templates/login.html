@@ -3,33 +3,230 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Login — Employee Management System</title>
+  <title>Sign in — Employee Management System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
-    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-           background: #12141b; font-family: 'DM Sans', Arial, sans-serif; color: #e4e8f4; }
-    .card { background: #1a1d26; border: 1px solid #2e3347; border-radius: 12px; padding: 32px; width: 320px; }
-    h1 { font-size: 20px; margin: 0 0 4px; }
-    p.sub { color: #8a90a8; font-size: 13px; margin: 0 0 24px; }
-    label { display: block; font-size: 12px; color: #a8afc7; margin-bottom: 6px; }
-    input { width: 100%; box-sizing: border-box; padding: 10px 12px; margin-bottom: 16px; border-radius: 8px;
-            border: 1px solid #2e3347; background: #12141b; color: #e4e8f4; font-size: 14px; }
-    input:focus { outline: none; border-color: #5b7cfa; }
-    button { width: 100%; padding: 10px; border: 0; border-radius: 8px; background: #5b7cfa; color: #fff;
-             font-size: 14px; font-weight: 600; cursor: pointer; }
-    button:hover { background: #4a6af0; }
-    .error { background: #3a1d22; color: #f25c5c; border-radius: 8px; padding: 8px 12px; font-size: 13px; margin-bottom: 16px; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --accent:#5b7cfa; --accent2:#a07cf0; --ink:#0c0e15; --ink2:#11141f;
+      --rule:#242a3d; --text:#e6e9f5; --muted:#8b93ad; 
+    }
+    html,body { height:100%; }
+    body {
+      font-family:'Inter',system-ui,'Segoe UI',sans-serif; color:#e6e9f5;
+      background:#0c0e15; -webkit-font-smoothing:antialiased;
+    }
+    .auth { display:grid; grid-template-columns:1.05fr 1fr; min-height:100vh; }
+
+    /* ── Left panel ── */
+    .auth-left {
+      position:relative; overflow:hidden; display:flex; flex-direction:column;
+      padding:40px 56px; justify-content:space-between;
+      background:
+        radial-gradient(120% 90% at 0% 0%, rgba(91,124,250,.22), transparent 55%),
+        radial-gradient(120% 90% at 100% 100%, rgba(160,124,240,.20), transparent 55%),
+        linear-gradient(135deg,#141829,#0e1119);
+    }
+    .auth-left::before{ /* faint orbit lines */
+      content:""; position:absolute; right:-220px; bottom:-260px; width:620px; height:620px;
+      border-radius:50%; border:1px solid rgba(160,124,240,.16);
+      box-shadow:0 0 0 70px rgba(91,124,250,.05), 0 0 0 150px rgba(160,124,240,.04);
+    }
+    .brand { display:flex; align-items:center; gap:14px; position:relative; z-index:1; }
+    .brand-mark {
+      width:46px; height:46px; border-radius:13px; display:flex; align-items:center; justify-content:center;
+      color:#fff; background:linear-gradient(135deg,var(--accent),var(--accent2));
+      box-shadow:0 8px 20px rgba(91,124,250,.45);
+    }
+    .brand-mark svg{ width:24px; height:24px; }
+    .brand-name { font-size:19px; font-weight:800; letter-spacing:-.3px; }
+    .brand-sub  { font-size:11px; font-weight:600; letter-spacing:.16em; color:var(--muted); margin-top:2px; }
+
+    .hero { position:relative; z-index:1; max-width:460px; }
+    .eyebrow { font-size:12px; font-weight:700; letter-spacing:.22em; color:#8ea2ff; margin-bottom:18px; }
+    .hero h1 { font-size:44px; line-height:1.08; font-weight:800; letter-spacing:-1px; }
+    .hero h1 span { background:linear-gradient(90deg,#8ea2ff,#c3a7ff); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+    .hero p { margin-top:18px; font-size:15px; line-height:1.6; color:var(--muted); }
+
+    .overview {
+      margin-top:34px; padding:22px; border-radius:16px; max-width:470px;
+      background:rgba(12,14,22,.7); border:1px solid var(--rule); backdrop-filter:blur(6px);
+    }
+    .overview-title { font-size:14px; font-weight:700; margin-bottom:16px; }
+    .ov-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:20px; }
+    .ov-stat { background:rgba(255,255,255,.03); border:1px solid var(--rule); border-radius:12px; padding:12px 14px; }
+    .ov-n { font-size:24px; font-weight:800; letter-spacing:-.5px; }
+    .ov-l { font-size:12px; color:var(--muted); margin-top:2px; }
+    .ov-bars { display:flex; align-items:flex-end; gap:9px; height:64px; }
+    .ov-bars span { flex:1; border-radius:5px 5px 0 0; background:linear-gradient(180deg,var(--accent2),var(--accent)); opacity:.85; }
+
+    .auth-foot { position:relative; z-index:1; font-size:12px; color:var(--muted); }
+
+    /* ── Right panel ── */
+    .auth-right { display:flex; align-items:center; justify-content:center; padding:40px; background:#0c0e15; }
+    .auth-card { width:100%; max-width:400px; }
+    .lock-tile {
+      width:58px; height:58px; border-radius:16px; display:flex; align-items:center; justify-content:center;
+      background:rgba(91,124,250,.12); border:1px solid rgba(91,124,250,.3); color:#8ea2ff; margin-bottom:26px;
+    }
+    .lock-tile svg{ width:26px; height:26px; }
+    .auth-card h2 { font-size:38px; font-weight:800; letter-spacing:-1px; }
+    .auth-card .sub { font-size:14.5px; color:var(--muted); margin:8px 0 28px; }
+
+    .error { background:#3a1620; color:#ff8098; border:1px solid #5e2434; border-radius:10px;
+      padding:11px 14px; font-size:13.5px; margin-bottom:20px; }
+
+    label { display:block; font-size:13.5px; font-weight:600; margin-bottom:9px; }
+    .input-wrap { position:relative; margin-bottom:20px; }
+    .input-wrap .ic { position:absolute; left:15px; top:50%; transform:translateY(-50%); color:var(--muted); display:flex; }
+    .input-wrap .ic svg { width:18px; height:18px; }
+    .input-wrap input {
+      width:100%; height:52px; padding:0 48px; border-radius:13px;
+      background:#141826; border:1px solid var(--rule); color:#e6e9f5; font-size:14.5px; font-family:inherit;
+      outline:none; transition:border-color .15s, box-shadow .15s;
+    }
+    .input-wrap input::placeholder { color:#5f6886; }
+    .input-wrap input:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(91,124,250,.22); }
+    .eye { position:absolute; right:12px; top:50%; transform:translateY(-50%); background:none; border:0;
+      color:var(--muted); cursor:pointer; padding:6px; display:flex; }
+    .eye svg { width:19px; height:19px; }
+    .eye:hover { color:var(--text); }
+
+    .remember { display:flex; align-items:center; gap:9px; font-size:13.5px; font-weight:500; color:var(--muted);
+      cursor:pointer; margin-bottom:24px; }
+    .remember input { width:17px; height:17px; accent-color:var(--accent); cursor:pointer; }
+
+    .submit {
+      width:100%; height:54px; border:0; border-radius:13px; cursor:pointer;
+      font-size:15.5px; font-weight:700; color:#fff; font-family:inherit;
+      background:linear-gradient(135deg,var(--accent),var(--accent2));
+      box-shadow:0 10px 26px rgba(91,124,250,.4); transition:transform .12s, filter .15s;
+    }
+    .submit:hover { transform:translateY(-2px); filter:brightness(1.05); }
+    .submit:active { transform:translateY(0); }
+    .auth-note { text-align:center; font-size:12px; color:#5f6886; margin-top:22px; }
+
+    /* ── Responsive ── */
+    @media (max-width: 920px) {
+      .auth { grid-template-columns:1fr; }
+      .auth-left { display:none; }
+      .auth-right { padding:28px 20px; }
+    }
+
+    /* ── Moving elements ── */
+    .orb { position:absolute; border-radius:50%; filter:blur(55px); z-index:0; pointer-events:none; }
+    .orb1 { width:360px; height:360px; left:-90px; top:30px;
+      background:radial-gradient(circle, rgba(91,124,250,.5), transparent 70%); animation:orbFloat 16s ease-in-out infinite; }
+    .orb2 { width:300px; height:300px; right:20px; top:230px;
+      background:radial-gradient(circle, rgba(160,124,240,.45), transparent 70%); animation:orbFloat 22s ease-in-out infinite reverse; }
+    @keyframes orbFloat { 0%,100%{ transform:translate(0,0) scale(1);} 50%{ transform:translate(44px,-34px) scale(1.14);} }
+
+    .left-waves { position:absolute; left:0; right:0; bottom:0; height:190px; overflow:hidden; z-index:0; opacity:.55; pointer-events:none; }
+    .left-waves svg { position:absolute; bottom:0; left:0; width:200%; height:100%; }
+    .left-waves .lw1 { animation:waveDrift 16s linear infinite; }
+    .left-waves .lw2 { animation:waveDrift 26s linear infinite reverse; }
+    @keyframes waveDrift { from{ transform:translateX(0);} to{ transform:translateX(-50%);} }
+
+    .hero h1 span { background:linear-gradient(90deg,#8ea2ff,#c3a7ff,#8ea2ff); background-size:200% auto;
+      -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; animation:shimmer 6s linear infinite; }
+    @keyframes shimmer { to{ background-position:200% center; } }
+
+    .ov-bars span { transform-origin:bottom; animation:barWave 2.6s ease-in-out infinite; }
+    @keyframes barWave { 0%,100%{ transform:scaleY(.68);} 50%{ transform:scaleY(1.06);} }
+
+    .lock-tile { animation:floaty 5s ease-in-out infinite; }
+    @keyframes floaty { 0%,100%{ transform:translateY(0);} 50%{ transform:translateY(-6px);} }
+
+    @media (prefers-reduced-motion: reduce) {
+      .orb1,.orb2,.left-waves svg,.hero h1 span,.ov-bars span,.lock-tile { animation:none; }
+    }
   </style>
 </head>
 <body>
-  <form class="card" method="post">
-    <h1>Employee Management System</h1>
-    <p class="sub">Sign in to continue</p>
-    {% if error %}<div class="error">{{ error }}</div>{% endif %}
-    <label for="username">Username</label>
-    <input id="username" name="username" autocomplete="username" required autofocus />
-    <label for="password">Password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required />
-    <button type="submit">Log in</button>
-  </form>
+  <div class="auth">
+    <!-- Left -->
+    <div class="auth-left">
+      <div class="orb orb1"></div>
+      <div class="orb orb2"></div>
+      <div class="left-waves" aria-hidden="true">
+        <svg class="lw1" viewBox="0 0 2880 200" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"><path d="M0,120.0 L10,116.6 L20,113.3 L30,110.1 L40,107.0 L50,104.2 L60,101.6 L70,99.4 L80,97.5 L90,96.0 L100,94.9 L110,94.2 L120,94.0 L130,94.2 L140,94.9 L150,96.0 L160,97.5 L170,99.4 L180,101.6 L190,104.2 L200,107.0 L210,110.1 L220,113.3 L230,116.6 L240,120.0 L250,123.4 L260,126.7 L270,129.9 L280,133.0 L290,135.8 L300,138.4 L310,140.6 L320,142.5 L330,144.0 L340,145.1 L350,145.8 L360,146.0 L370,145.8 L380,145.1 L390,144.0 L400,142.5 L410,140.6 L420,138.4 L430,135.8 L440,133.0 L450,129.9 L460,126.7 L470,123.4 L480,120.0 L490,116.6 L500,113.3 L510,110.1 L520,107.0 L530,104.2 L540,101.6 L550,99.4 L560,97.5 L570,96.0 L580,94.9 L590,94.2 L600,94.0 L610,94.2 L620,94.9 L630,96.0 L640,97.5 L650,99.4 L660,101.6 L670,104.2 L680,107.0 L690,110.1 L700,113.3 L710,116.6 L720,120.0 L730,123.4 L740,126.7 L750,129.9 L760,133.0 L770,135.8 L780,138.4 L790,140.6 L800,142.5 L810,144.0 L820,145.1 L830,145.8 L840,146.0 L850,145.8 L860,145.1 L870,144.0 L880,142.5 L890,140.6 L900,138.4 L910,135.8 L920,133.0 L930,129.9 L940,126.7 L950,123.4 L960,120.0 L970,116.6 L980,113.3 L990,110.1 L1000,107.0 L1010,104.2 L1020,101.6 L1030,99.4 L1040,97.5 L1050,96.0 L1060,94.9 L1070,94.2 L1080,94.0 L1090,94.2 L1100,94.9 L1110,96.0 L1120,97.5 L1130,99.4 L1140,101.6 L1150,104.2 L1160,107.0 L1170,110.1 L1180,113.3 L1190,116.6 L1200,120.0 L1210,123.4 L1220,126.7 L1230,129.9 L1240,133.0 L1250,135.8 L1260,138.4 L1270,140.6 L1280,142.5 L1290,144.0 L1300,145.1 L1310,145.8 L1320,146.0 L1330,145.8 L1340,145.1 L1350,144.0 L1360,142.5 L1370,140.6 L1380,138.4 L1390,135.8 L1400,133.0 L1410,129.9 L1420,126.7 L1430,123.4 L1440,120.0 L1450,116.6 L1460,113.3 L1470,110.1 L1480,107.0 L1490,104.2 L1500,101.6 L1510,99.4 L1520,97.5 L1530,96.0 L1540,94.9 L1550,94.2 L1560,94.0 L1570,94.2 L1580,94.9 L1590,96.0 L1600,97.5 L1610,99.4 L1620,101.6 L1630,104.2 L1640,107.0 L1650,110.1 L1660,113.3 L1670,116.6 L1680,120.0 L1690,123.4 L1700,126.7 L1710,129.9 L1720,133.0 L1730,135.8 L1740,138.4 L1750,140.6 L1760,142.5 L1770,144.0 L1780,145.1 L1790,145.8 L1800,146.0 L1810,145.8 L1820,145.1 L1830,144.0 L1840,142.5 L1850,140.6 L1860,138.4 L1870,135.8 L1880,133.0 L1890,129.9 L1900,126.7 L1910,123.4 L1920,120.0 L1930,116.6 L1940,113.3 L1950,110.1 L1960,107.0 L1970,104.2 L1980,101.6 L1990,99.4 L2000,97.5 L2010,96.0 L2020,94.9 L2030,94.2 L2040,94.0 L2050,94.2 L2060,94.9 L2070,96.0 L2080,97.5 L2090,99.4 L2100,101.6 L2110,104.2 L2120,107.0 L2130,110.1 L2140,113.3 L2150,116.6 L2160,120.0 L2170,123.4 L2180,126.7 L2190,129.9 L2200,133.0 L2210,135.8 L2220,138.4 L2230,140.6 L2240,142.5 L2250,144.0 L2260,145.1 L2270,145.8 L2280,146.0 L2290,145.8 L2300,145.1 L2310,144.0 L2320,142.5 L2330,140.6 L2340,138.4 L2350,135.8 L2360,133.0 L2370,129.9 L2380,126.7 L2390,123.4 L2400,120.0 L2410,116.6 L2420,113.3 L2430,110.1 L2440,107.0 L2450,104.2 L2460,101.6 L2470,99.4 L2480,97.5 L2490,96.0 L2500,94.9 L2510,94.2 L2520,94.0 L2530,94.2 L2540,94.9 L2550,96.0 L2560,97.5 L2570,99.4 L2580,101.6 L2590,104.2 L2600,107.0 L2610,110.1 L2620,113.3 L2630,116.6 L2640,120.0 L2650,123.4 L2660,126.7 L2670,129.9 L2680,133.0 L2690,135.8 L2700,138.4 L2710,140.6 L2720,142.5 L2730,144.0 L2740,145.1 L2750,145.8 L2760,146.0 L2770,145.8 L2780,145.1 L2790,144.0 L2800,142.5 L2810,140.6 L2820,138.4 L2830,135.8 L2840,133.0 L2850,129.9 L2860,126.7 L2870,123.4 L2880,120.0 L2880,200 L0,200 Z" fill="rgba(91,124,250,.18)"/></svg>
+        <svg class="lw2" viewBox="0 0 2880 200" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"><path d="M0,116.4 L10,115.6 L20,115.1 L30,115.0 L40,115.2 L50,115.8 L60,116.7 L70,117.9 L80,119.4 L90,121.2 L100,123.2 L110,125.4 L120,127.8 L130,130.2 L140,132.8 L150,135.4 L160,138.0 L170,140.6 L180,143.1 L190,145.4 L200,147.5 L210,149.4 L220,151.1 L230,152.5 L240,153.6 L250,154.4 L260,154.9 L270,155.0 L280,154.8 L290,154.2 L300,153.3 L310,152.1 L320,150.6 L330,148.8 L340,146.8 L350,144.6 L360,142.2 L370,139.8 L380,137.2 L390,134.6 L400,132.0 L410,129.4 L420,126.9 L430,124.6 L440,122.5 L450,120.6 L460,118.9 L470,117.5 L480,116.4 L490,115.6 L500,115.1 L510,115.0 L520,115.2 L530,115.8 L540,116.7 L550,117.9 L560,119.4 L570,121.2 L580,123.2 L590,125.4 L600,127.8 L610,130.2 L620,132.8 L630,135.4 L640,138.0 L650,140.6 L660,143.1 L670,145.4 L680,147.5 L690,149.4 L700,151.1 L710,152.5 L720,153.6 L730,154.4 L740,154.9 L750,155.0 L760,154.8 L770,154.2 L780,153.3 L790,152.1 L800,150.6 L810,148.8 L820,146.8 L830,144.6 L840,142.2 L850,139.8 L860,137.2 L870,134.6 L880,132.0 L890,129.4 L900,126.9 L910,124.6 L920,122.5 L930,120.6 L940,118.9 L950,117.5 L960,116.4 L970,115.6 L980,115.1 L990,115.0 L1000,115.2 L1010,115.8 L1020,116.7 L1030,117.9 L1040,119.4 L1050,121.2 L1060,123.2 L1070,125.4 L1080,127.8 L1090,130.2 L1100,132.8 L1110,135.4 L1120,138.0 L1130,140.6 L1140,143.1 L1150,145.4 L1160,147.5 L1170,149.4 L1180,151.1 L1190,152.5 L1200,153.6 L1210,154.4 L1220,154.9 L1230,155.0 L1240,154.8 L1250,154.2 L1260,153.3 L1270,152.1 L1280,150.6 L1290,148.8 L1300,146.8 L1310,144.6 L1320,142.2 L1330,139.8 L1340,137.2 L1350,134.6 L1360,132.0 L1370,129.4 L1380,126.9 L1390,124.6 L1400,122.5 L1410,120.6 L1420,118.9 L1430,117.5 L1440,116.4 L1450,115.6 L1460,115.1 L1470,115.0 L1480,115.2 L1490,115.8 L1500,116.7 L1510,117.9 L1520,119.4 L1530,121.2 L1540,123.2 L1550,125.4 L1560,127.8 L1570,130.2 L1580,132.8 L1590,135.4 L1600,138.0 L1610,140.6 L1620,143.1 L1630,145.4 L1640,147.5 L1650,149.4 L1660,151.1 L1670,152.5 L1680,153.6 L1690,154.4 L1700,154.9 L1710,155.0 L1720,154.8 L1730,154.2 L1740,153.3 L1750,152.1 L1760,150.6 L1770,148.8 L1780,146.8 L1790,144.6 L1800,142.2 L1810,139.8 L1820,137.2 L1830,134.6 L1840,132.0 L1850,129.4 L1860,126.9 L1870,124.6 L1880,122.5 L1890,120.6 L1900,118.9 L1910,117.5 L1920,116.4 L1930,115.6 L1940,115.1 L1950,115.0 L1960,115.2 L1970,115.8 L1980,116.7 L1990,117.9 L2000,119.4 L2010,121.2 L2020,123.2 L2030,125.4 L2040,127.8 L2050,130.2 L2060,132.8 L2070,135.4 L2080,138.0 L2090,140.6 L2100,143.1 L2110,145.4 L2120,147.5 L2130,149.4 L2140,151.1 L2150,152.5 L2160,153.6 L2170,154.4 L2180,154.9 L2190,155.0 L2200,154.8 L2210,154.2 L2220,153.3 L2230,152.1 L2240,150.6 L2250,148.8 L2260,146.8 L2270,144.6 L2280,142.2 L2290,139.8 L2300,137.2 L2310,134.6 L2320,132.0 L2330,129.4 L2340,126.9 L2350,124.6 L2360,122.5 L2370,120.6 L2380,118.9 L2390,117.5 L2400,116.4 L2410,115.6 L2420,115.1 L2430,115.0 L2440,115.2 L2450,115.8 L2460,116.7 L2470,117.9 L2480,119.4 L2490,121.2 L2500,123.2 L2510,125.4 L2520,127.8 L2530,130.2 L2540,132.8 L2550,135.4 L2560,138.0 L2570,140.6 L2580,143.1 L2590,145.4 L2600,147.5 L2610,149.4 L2620,151.1 L2630,152.5 L2640,153.6 L2650,154.4 L2660,154.9 L2670,155.0 L2680,154.8 L2690,154.2 L2700,153.3 L2710,152.1 L2720,150.6 L2730,148.8 L2740,146.8 L2750,144.6 L2760,142.2 L2770,139.8 L2780,137.2 L2790,134.6 L2800,132.0 L2810,129.4 L2820,126.9 L2830,124.6 L2840,122.5 L2850,120.6 L2860,118.9 L2870,117.5 L2880,116.4 L2880,200 L0,200 Z" fill="rgba(160,124,240,.16)"/></svg>
+      </div>
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </div>
+        <div>
+          <div class="brand-name">ShubhamCorp</div>
+          <div class="brand-sub">EMPLOYEE MANAGEMENT SYSTEM</div>
+        </div>
+      </div>
+
+      <div class="hero">
+        <div class="eyebrow">YOUR WORKFORCE. SIMPLIFIED.</div>
+        <h1>Manage your people.<br><span>Build a better team.</span></h1>
+        <p>Employees, departments and projects. Everything you need in one workspace.</p>
+
+        <div class="overview">
+          <div class="overview-title">Company overview</div>
+          <div class="ov-stats">
+            <div class="ov-stat"><div class="ov-n">5</div><div class="ov-l">Employees</div></div>
+            <div class="ov-stat"><div class="ov-n">6</div><div class="ov-l">Departments</div></div>
+            <div class="ov-stat"><div class="ov-n">7</div><div class="ov-l">Projects</div></div>
+          </div>
+          <div class="ov-bars">
+            <span style="height:38%; animation-delay:0s"></span><span style="height:55%; animation-delay:0.2s"></span><span style="height:34%; animation-delay:0.4s"></span><span style="height:68%; animation-delay:0.6s"></span><span style="height:46%; animation-delay:0.8s"></span><span style="height:78%; animation-delay:1.0s"></span><span style="height:52%; animation-delay:1.2s"></span><span style="height:88%; animation-delay:1.4s"></span><span style="height:64%; animation-delay:1.6s"></span><span style="height:100%; animation-delay:1.8s"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="auth-foot">© 2026 ShubhamCorp</div>
+    </div>
+
+    <!-- Right -->
+    <div class="auth-right">
+      <form class="auth-card" method="post">
+        <div class="lock-tile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
+        <h2>Welcome back</h2>
+        <p class="sub">Sign in to access your workspace.</p>
+
+        {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+        <label for="username">Username</label>
+        <div class="input-wrap">
+          <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+          <input id="username" name="username" placeholder="Enter your username" required autofocus autocomplete="username" value="{{ username|default('', true) }}" />
+        </div>
+
+        <label for="password">Password</label>
+        <div class="input-wrap">
+          <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+          <input id="password" name="password" type="password" placeholder="Enter your password" required autocomplete="current-password" />
+          <button type="button" class="eye" id="eye" title="Show / hide password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+
+        <label class="remember"><input type="checkbox" name="remember" /> Remember me</label>
+
+        <button class="submit" type="submit">Sign in &rarr;</button>
+        <div class="auth-note">Authorized personnel only</div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var eye = document.getElementById('eye');
+      var pw = document.getElementById('password');
+      if (eye && pw) eye.addEventListener('click', function () {
+        pw.type = pw.type === 'password' ? 'text' : 'password';
+      });
+    })();
+  </script>
 </body>
 </html>

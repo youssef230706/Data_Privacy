@@ -39,3 +39,6 @@ instance/
 
 # Database backups (backup.py)
 backups/
+
+# Incident evidence (restore.py)
+evidence/

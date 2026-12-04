@@ -217,10 +217,11 @@ def init_db():
             ]
         )
 
-    # always make sure an admin account exists
+    # always make sure an admin account exists (password comes from .env, Youssef)
     if db.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0] == 0:
+        admin_password = os.environ.get('ADMIN_PASSWORD', 'admin123')
         db.execute("INSERT INTO users (username,password_hash,role) VALUES (?,?,?)",
-                   ('admin', generate_password_hash('admin123'), 'admin'))
+                   ('admin', generate_password_hash(admin_password), 'admin'))
     db.commit()
     db.close()
 
@@ -237,9 +238,16 @@ LOCKOUT_THRESHOLD  = int(os.environ.get('LOCKOUT_THRESHOLD', '3'))
 LOCKOUT_WINDOW_SEC = float(os.environ.get('LOCKOUT_WINDOW_MINUTES', '5')) * 60
 LOCKOUT_SEC        = float(os.environ.get('LOCKOUT_MINUTES', '15')) * 60
 
+# Data-tampering hardening (Youssef): cap how many write requests (POST/PUT/DELETE)
+# one account/IP may make per window, so a stolen admin session cannot mass-modify
+# or mass-delete records. Only enforced when HARDENING=on.
+WRITE_RATE_LIMIT      = int(os.environ.get('WRITE_RATE_LIMIT', '3'))
+WRITE_RATE_WINDOW_SEC = float(os.environ.get('WRITE_RATE_WINDOW_MINUTES', '1')) * 60
+
 _lock_guard    = threading.Lock()
 _denials       = defaultdict(deque)   # key -> timestamps of recent denied attempts
 _locked_until  = {}                   # key -> unix time the lock expires
+_write_times   = defaultdict(deque)   # key -> timestamps of recent write requests
 # keys look like ('ip', '127.0.0.1') or ('user', 'alyaa')
 
 
@@ -289,6 +297,36 @@ def register_denied_attempt(ip, user):
                 q.clear()
                 logging.warning("ACCOUNT_LOCKED | user=%s | ip=%s | locked=%s:%s | minutes=%g",
                                 user, ip, key[0], key[1], LOCKOUT_SEC / 60)
+
+
+def log_write_denied(reason):
+    """Log a blocked write attempt (data-tampering protection, Youssef) and,
+    under HARDENING, feed the same lockout counter Alyaa uses."""
+    user = session.get('username') or 'anonymous'
+    ip = client_ip()
+    logging.warning(
+        "WRITE_DENIED | user=%s | ip=%s | method=%s | endpoint=%s | reason=%s | result=DENIED",
+        user, ip, request.method, request.path, reason
+    )
+    register_denied_attempt(ip, user)
+
+
+def over_write_rate_limit(ip, user):
+    """HARDENING only: record one write and return True if this IP or account has
+    gone over WRITE_RATE_LIMIT writes within WRITE_RATE_WINDOW_SEC."""
+    if not HARDENING:
+        return False
+    now = time.time()
+    over = False
+    with _lock_guard:
+        for key in _lock_keys(ip, user):
+            q = _write_times[key]
+            q.append(now)
+            while q and now - q[0] > WRITE_RATE_WINDOW_SEC:
+                q.popleft()
+            if len(q) > WRITE_RATE_LIMIT:
+                over = True
+    return over
 
 
 def log_unauthorized(reason):
@@ -342,11 +380,39 @@ def check_access():
         return redirect(url_for('login'))
 
     # 2) only admins may add / edit / delete (POST, PUT, DELETE)
-    #    (data-tampering logging/hardening for this check is Youssef's part)
-    if request.path.startswith('/api/') and request.method != 'GET' \
-            and session.get('role') != 'admin':
-        return jsonify({'error': 'Admins only: employees have read-only access'}), 403
+    #    (data-tampering logging + hardening for writes is Youssef's part)
+    if request.path.startswith('/api/') and request.method != 'GET':
+        if session.get('role') != 'admin':
+            log_write_denied('not_admin')
+            return jsonify({'error': 'Admins only: employees have read-only access'}), 403
+        # even a logged-in admin cannot change records faster than the cap:
+        # this stops a stolen/compromised admin session from wiping the data
+        if over_write_rate_limit(client_ip(), session.get('username')):
+            log_write_denied('rate_limited')
+            return jsonify({'error': 'Too many changes too quickly - temporarily throttled',
+                            'status': 'RATE_LIMITED'}), 429
     return None
+
+
+# ── Data-write audit log (Youssef) ─────────────────────────────────────────────
+# Every successful change to a record is logged so detect.py can spot tampering:
+#   POST   -> DATA_CREATED      PUT -> DATA_MODIFIED      DELETE -> DATA_DELETED
+# A write that was refused above is logged separately as WRITE_DENIED.
+
+WRITE_EVENT = {'POST': 'DATA_CREATED', 'PUT': 'DATA_MODIFIED', 'DELETE': 'DATA_DELETED'}
+
+
+@app.after_request
+def log_data_write(response):
+    if request.path.startswith('/api/') and request.method in WRITE_EVENT:
+        if 200 <= response.status_code < 300:
+            parts = request.path.strip('/').split('/')      # ['api','employees','<id>']
+            table = parts[1] if len(parts) > 1 else '?'
+            record = parts[2] if len(parts) > 2 else '-'
+            logging.info("%s | user=%s | ip=%s | method=%s | endpoint=%s | table=%s | record=%s | result=OK",
+                         WRITE_EVENT[request.method], session.get('username') or 'anonymous',
+                         client_ip(), request.method, request.path, table, record)
+    return response
 
 
 # ── Login / logout ─────────────────────────────────────────────────────────────
@@ -365,8 +431,12 @@ def login():
             logging.info("LOGIN_SUCCESS | user=%s | ip=%s", username, request.remote_addr)
             return redirect(url_for('index'))
         logging.warning("LOGIN_FAILED | user=%s | ip=%s", username, request.remote_addr)
+        # Brute-force mitigation (Youssef): count the failed login toward the lockout.
+        # With HARDENING=on, LOCKOUT_THRESHOLD failures from one IP/account within
+        # the window auto-locks it, so further login attempts are refused.
+        register_denied_attempt(client_ip(), username)
         error = 'Wrong username or password'
-    return render_template('login.html', error=error)
+    return render_template('login.html', error=error, username=request.form.get('username', ''))
 
 
 @app.route('/logout')

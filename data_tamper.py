@@ -59,7 +59,7 @@ def tamper(session, employees):
         if r.status_code == 200:
             modified += 1
             print(f"    [MODIFIED] {emp['first_name']} {emp['last_name']} -> CORRUPTED DATA")
-        elif r.status_code == 403:
+        elif r.status_code in (403, 429):   # 403 = not admin, 429 = write cap
             blocked += 1
         # else: other error, ignore for the simulation
 
@@ -69,7 +69,7 @@ def tamper(session, employees):
         if r.status_code == 200:
             deleted += 1
             print(f"    [DELETED]  {emp['first_name']} {emp['last_name']}")
-        elif r.status_code == 403:
+        elif r.status_code in (403, 429):   # 403 = not admin, 429 = write cap
             blocked += 1
 
     return modified, deleted, blocked
@@ -98,9 +98,12 @@ def main():
     print(f"    Attempts blocked : {blocked}")
     print("-" * 60)
     if blocked and not modified and not deleted:
-        print("  ATTACK BLOCKED — access control stopped the tampering. ✔")
+        print("  ATTACK BLOCKED - access control stopped the tampering. [OK]")
+    elif blocked and (modified or deleted):
+        print("  ATTACK PARTIALLY BLOCKED - hardening throttled the attack. [!]")
+        print(f"  ({modified + deleted} change(s) got through before the cap; restore from backup.)")
     elif modified or deleted:
-        print("  ATTACK SUCCEEDED — critical data was tampered with. ✘")
+        print("  ATTACK SUCCEEDED - critical data was tampered with. [X]")
         print("  (Restore from backup to recover the data.)")
     print("=" * 60)
 

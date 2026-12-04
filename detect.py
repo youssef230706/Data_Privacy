@@ -139,9 +139,49 @@ def rule_brute_force(events):
     return []
 
 
-# Data tampering (Youssef) — TODO: e.g. based on denied/unusual write events
+# Data tampering (Youssef)
+TAMPER_WINDOW = timedelta(seconds=60)
+TAMPER_THRESHOLD = 3
+TAMPER_EVENTS = {"DATA_MODIFIED", "DATA_DELETED"}
+
+
 def rule_data_tampering(events):
-    return []
+    """Suspicious changes to records.
+
+    - any blocked write (WRITE_DENIED)                             -> MEDIUM
+    - 3+ modifications/deletions from the same IP/user in 60 sec    -> HIGH
+      (one HIGH per burst; further writes in that same burst are
+       folded into it instead of creating more alerts)
+    """
+    alerts = []
+    recent = defaultdict(deque)     # (ip, user) -> times of writes inside the window
+    escalated = set()               # (ip, user) groups currently in a HIGH burst
+
+    for e in events:
+        # a write that hardening/access-control refused
+        if e.name == "WRITE_DENIED":
+            alerts.append(Alert(e.time, e.ip, e.user, MEDIUM, "data_tampering",
+                                f"blocked write to {e.fields.get('endpoint', '?')} "
+                                f"({e.fields.get('reason', 'denied')})"))
+            continue
+
+        if e.name not in TAMPER_EVENTS:
+            continue
+        key = (e.ip, e.user)
+        q = recent[key]
+        q.append(e.time)
+        while q and e.time - q[0] > TAMPER_WINDOW:
+            q.popleft()
+
+        if len(q) >= TAMPER_THRESHOLD:
+            if key not in escalated:
+                escalated.add(key)
+                alerts.append(Alert(e.time, e.ip, e.user, HIGH, "data_tampering",
+                                    f"{len(q)} record changes within 60s "
+                                    f"(latest: {e.name} on {e.fields.get('table', '?')})"))
+        else:
+            escalated.discard(key)
+    return alerts
 
 
 RULES = [

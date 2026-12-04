@@ -109,19 +109,74 @@ def admin_viewing():
     logout(s)
 
 
-# def normal_login_with_typo():      # TODO (Habiba): 1 wrong password, then correct login
-#     ...
+def normal_login_with_typo():
+    """A real user mistypes their password once (sometimes twice), then logs in.
 
-# def normal_admin_edit():           # TODO (Youssef): admin legitimately edits a record
-#     ...
+    This is BENIGN: it produces 1-2 LOGIN_FAILED events followed by a
+    LOGIN_SUCCESS from the same user/IP. It stays well below the brute-force
+    threshold, so the detector should NOT flag it (no false positive).
+    """
+    user = random.choice(list(EMPLOYEES))
+    real = EMPLOYEES[user]
+    typos = random.randint(1, 2)                 # one or two honest mistakes
+    print(f"  [normal_login_with_typo] {user} ({typos} typo(s) then correct)")
+    s = requests.Session()
+    for _ in range(typos):
+        wrong = real[:-1] + random.choice("xyz0129")   # a near-miss of the real password
+        login(s, user, wrong)
+        pause()
+    if not login(s, user, real):                 # the correct password
+        return
+    pause()
+    open_dashboard(s)
+    pause()
+    logout(s)
+
+
+
+def normal_admin_edit():
+    """The admin opens a record and clicks Save with no real change (Youssef).
+
+    This is ordinary admin activity: it writes ONE record back with the same
+    values (a DATA_MODIFIED event). It stays well under the data-tampering
+    threshold (3 changes in 60s), so the baseline keeps 0 alerts.
+    """
+    print("  [normal_admin_edit] admin")
+    s = requests.Session()
+    if not login(s, *ADMIN):
+        return
+    pause()
+    r = get(s, "/api/employees")
+    try:
+        employees = r.json()
+    except ValueError:
+        logout(s)
+        return
+    if not employees:
+        logout(s)
+        return
+    emp = random.choice(employees)
+    payload = {
+        "first_name": emp.get("first_name"),
+        "last_name":  emp.get("last_name"),
+        "email":      emp.get("email"),
+        "phone":      emp.get("phone"),
+        "salary":     emp.get("salary"),
+        "department_id": (emp.get("department") or {}).get("id"),
+    }
+    pause()
+    rr = s.put(f"{BASE}/api/employees/{emp['id']}", json=payload, allow_redirects=False)
+    print(f"      PUT /api/employees/{emp['id'][:8]}...        -> {rr.status_code}")
+    pause()
+    logout(s)
 
 
 # (function, weight): higher weight = happens more often
 BEHAVIOURS = [
     (employee_browsing, 4),
     (admin_viewing,     1),
-    # (normal_login_with_typo, 1),   # Habiba
-    # (normal_admin_edit,      1),   # Youssef
+    (normal_admin_edit, 1),          # Youssef
+    (normal_login_with_typo, 1),     # Habiba
 ]
 
 

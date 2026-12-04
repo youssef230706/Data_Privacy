@@ -81,6 +81,7 @@ function navigate(tab) {
   $('tab-' + tab).classList.remove('hidden');
   $('bc-current').textContent = TAB_LABELS[tab];
   $('sb-tab').textContent = TAB_LABELS[tab];
+  const wh = $('welcome-message'); if (wh) wh.style.display = (tab === 'dashboard') ? '' : 'none';
 }
 
 document.querySelectorAll('.nav-item').forEach(btn =>
@@ -340,64 +341,132 @@ function sortedEmps() {
   });
 }
 
-function renderEmployees() {
-  const rows  = sortedEmps();
-  const tbody = $('emp-tbody');
-  $('emp-count').textContent    = rows.length + ' records';
-  $('emp-foot-info').textContent = rows.length
-    ? `Showing ${rows.length} employee${rows.length > 1 ? 's' : ''}`
-    : '—';
+// Detect a record left behind by the data-tampering attack (Youssef):
+// the attacker overwrites names with "CORRUPTED DATA" and emails with hacked_*@evil.com
+function isCorrupted(e) {
+  const fn = (e.first_name || '').toUpperCase();
+  const ln = (e.last_name  || '').toUpperCase();
+  const mail = (e.email || '').toLowerCase();
+  return (fn === 'CORRUPTED' && ln === 'DATA') || mail.startsWith('hacked_');
+}
 
-  if (!rows.length) {
-    tbody.innerHTML = `<tr><td class="empty-cell" colspan="6">No employee records found</td></tr>`;
-    return;
+function deptPillClass(name) {
+  const map = {
+    'Engineering': 'dp-blue', 'Information Technology': 'dp-purple',
+    'Marketing': 'dp-amber', 'Finance': 'dp-green',
+    'Human Resources': 'dp-pink', 'Operations': 'dp-cyan',
+  };
+  if (map[name]) return map[name];
+  const cls = ['dp-blue','dp-green','dp-amber','dp-purple','dp-cyan','dp-pink'];
+  let h = 0; for (const c of (name || '')) h = (h + c.charCodeAt(0)) % cls.length;
+  return cls[h];
+}
+
+function empFiltered() {
+  let rows = sortedEmps();
+  const q = (S.empQuery || '').trim().toLowerCase();
+  if (q) rows = rows.filter(e =>
+    `${e.first_name} ${e.last_name} ${e.email || ''} ${e.phone || ''}`.toLowerCase().includes(q));
+  if (S.empFilterDept) rows = rows.filter(e => (e.department_id || '') === S.empFilterDept);
+  return rows;
+}
+
+const EMP_PAGE_SIZE = 8;
+
+function renderEmployees() {
+  // stat cards (real numbers)
+  if ($('stat-emp'))  $('stat-emp').textContent  = S.employees.length;
+  if ($('stat-dept')) $('stat-dept').textContent = S.departments.length;
+  if ($('stat-pay'))  $('stat-pay').textContent  = inr(S.employees.reduce((t, e) => t + Number(e.salary || 0), 0));
+
+  // department filter options (keep current selection)
+  const filterSel = $('emp-dept-filter');
+  if (filterSel) {
+    const cur = S.empFilterDept || '';
+    filterSel.innerHTML = '<option value="">All Departments</option>' +
+      S.departments.map(d => `<option value="${d.id}">${d.name}</option>`).join('');
+    filterSel.value = cur;
   }
 
-  tbody.innerHTML = rows.map(e => {
-    const dept = e.department?.name ?? '—';
-    const sel  = S.empEdit?.id === e.id;
-    const init = (e.first_name[0] + e.last_name[0]).toUpperCase();
-    const avCls = AV_COLORS[Math.abs(e.id.charCodeAt(0) - 97) % AV_COLORS.length];
-    return `
-      <tr class="${sel ? 'row-selected' : ''}" data-id="${e.id}">
+  const all   = empFiltered();
+  const nBad  = all.filter(isCorrupted).length;
+  updateBreachMode(all, nBad);
+  const pages = Math.max(1, Math.ceil(all.length / EMP_PAGE_SIZE));
+  if (!S.empPage || S.empPage < 1) S.empPage = 1;
+  if (S.empPage > pages) S.empPage = pages;
+  const start = (S.empPage - 1) * EMP_PAGE_SIZE;
+  const rows  = all.slice(start, start + EMP_PAGE_SIZE);
+
+  const countEl = $('emp-count');
+  countEl.textContent = nBad ? `☠ ${nBad} TAMPERED / ${all.length}` : `${all.length} employees`;
+  countEl.classList.toggle('count-breached', nBad > 0);
+
+  const tbody = $('emp-tbody');
+  if (!all.length) {
+    tbody.innerHTML = `<tr><td class="empty-cell" colspan="6">No employee records found</td></tr>`;
+  } else {
+    tbody.innerHTML = rows.map(e => {
+      const bad   = isCorrupted(e);
+      const dept  = e.department?.name ?? '—';
+      const sel   = S.empEdit?.id === e.id;
+      const init  = bad ? '☠' : ((e.first_name[0] || '?') + (e.last_name[0] || '')).toUpperCase();
+      const avCls = bad ? 'av-breach' : AV_COLORS[Math.abs(e.id.charCodeAt(0) - 97) % AV_COLORS.length];
+      const email = e.email ? e.email : '—';
+      const phone = e.phone ? e.phone : '—';
+      const salary = (e.salary === null || e.salary === undefined) ? '—' : inr(e.salary);
+      const deptCell = e.department?.name
+        ? `<span class="badge-pill ${deptPillClass(dept)}">${dept}</span>` : '<span class="muted">—</span>';
+      return `
+      <tr class="${sel ? 'row-selected' : ''} ${bad ? 'corrupted' : ''}" data-id="${e.id}">
         <td>
-          <div style="display:flex;align-items:center;gap:9px">
-            <div class="avatar ${avCls}" style="width:26px;height:26px;font-size:10px;border-radius:6px">${init}</div>
+          <div class="cell-emp">
+            <div class="avatar ${avCls}">${init}</div>
             <div>
-              <div class="td-name">${e.first_name} ${e.last_name}</div>
+              <div class="td-name">${bad ? '💀 ' : ''}${e.first_name} ${e.last_name}${bad ? ' <span class="tamper-tag">TAMPERED</span>' : ''}</div>
               <div class="td-id">…${e.id.slice(-6)}</div>
             </div>
           </div>
         </td>
-        <td>${e.email}</td>
-        <td class="td-mono" style="font-size:12px">${e.phone || '—'}</td>
-        <td><span class="badge badge-dept">${dept}</span></td>
-        <td class="td-right td-mono td-green">${inr(e.salary)}</td>
+        <td><span class="cell-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/></svg></span>${email}</td>
+        <td class="td-mono"><span class="cell-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></span>${phone}</td>
+        <td>${deptCell}</td>
+        <td class="td-right td-green">${salary}</td>
         <td class="td-right">
           <div class="row-acts" id="era-${e.id}">
-            <button class="icon-btn" data-del="${e.id}" title="Delete record">
+            <button class="act-btn act-edit" data-edit="${e.id}" title="Edit">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </button>
+            <button class="act-btn act-del" data-del="${e.id}" title="Delete">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6M9 6V4h6v2"/></svg>
             </button>
           </div>
         </td>
       </tr>`;
-  }).join('');
+    }).join('');
+  }
 
-  // sort header state
+  $('emp-foot-info').textContent = all.length
+    ? `Showing ${start + 1} to ${Math.min(start + EMP_PAGE_SIZE, all.length)} of ${all.length} employees`
+    : 'No employees';
+  renderEmpPager(pages);
+
   document.querySelectorAll('#tab-employees th.sortable').forEach(th => {
     th.classList.remove('asc', 'desc');
-    if (th.dataset.col === S.empSort.col)
-      th.classList.add(S.empSort.asc ? 'asc' : 'desc');
+    if (th.dataset.col === S.empSort.col) th.classList.add(S.empSort.asc ? 'asc' : 'desc');
   });
 
-  // double-click to edit
+  // edit
+  tbody.querySelectorAll('[data-edit]').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const emp = S.employees.find(e => e.id === btn.dataset.edit);
+      if (emp) beginEditEmp(emp);
+    }));
+  // double-click a row also edits
   tbody.querySelectorAll('tr[data-id]').forEach(row =>
     row.addEventListener('dblclick', () => {
       const emp = S.employees.find(e => e.id === row.dataset.id);
       if (emp) beginEditEmp(emp);
-    })
-  );
-
+    }));
   // delete with inline confirm
   tbody.querySelectorAll('[data-del]').forEach(btn =>
     btn.addEventListener('click', ev => {
@@ -410,10 +479,27 @@ function renderEmployees() {
           <button class="btn btn-danger btn-sm" data-yes="${id}">Yes</button>
           <button class="btn btn-ghost btn-sm" data-no>No</button>
         </span>`;
-      box.querySelector('[data-yes]').onclick  = () => deleteEmp(id);
-      box.querySelector('[data-no]').onclick   = () => renderEmployees();
-    })
-  );
+      box.querySelector('[data-yes]').onclick = () => deleteEmp(id);
+      box.querySelector('[data-no]').onclick  = () => renderEmployees();
+    }));
+}
+
+function renderEmpPager(pages) {
+  const el = $('emp-pager');
+  if (!el) return;
+  if (pages <= 1) { el.innerHTML = ''; return; }
+  let html = `<button class="pg-btn" data-pg="prev" ${S.empPage <= 1 ? 'disabled' : ''}>&lsaquo;</button>`;
+  for (let i = 1; i <= pages; i++)
+    html += `<button class="pg-btn ${i === S.empPage ? 'active' : ''}" data-pg="${i}">${i}</button>`;
+  html += `<button class="pg-btn" data-pg="next" ${S.empPage >= pages ? 'disabled' : ''}>&rsaquo;</button>`;
+  el.innerHTML = html;
+  el.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => {
+    const v = b.dataset.pg;
+    if (v === 'prev') S.empPage--;
+    else if (v === 'next') S.empPage++;
+    else S.empPage = +v;
+    renderEmployees();
+  });
 }
 
 // sort clicks
@@ -434,10 +520,12 @@ function clearEmpForm() {
   $('emp-cancel').classList.add('hidden');
   $('emp-mode-badge').textContent = 'New';
   $('emp-mode-badge').classList.remove('edit-mode');
+  const fp = $('emp-form-panel'); if (fp) fp.classList.add('hidden');
 }
 
 function beginEditEmp(e) {
   if (!isAdmin()) return;   // employees are read-only
+  const fp = $('emp-form-panel'); if (fp) fp.classList.remove('hidden');
   S.empEdit = e;
   $('emp-fname').value  = e.first_name;
   $('emp-lname').value  = e.last_name;
@@ -451,6 +539,7 @@ function beginEditEmp(e) {
   $('emp-mode-badge').textContent = 'Editing';
   $('emp-mode-badge').classList.add('edit-mode');
   renderEmployees();
+  const panel = $('emp-form-panel'); if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
   $('emp-fname').focus();
 }
 
@@ -855,9 +944,13 @@ async function boot() {
   S.user = await api('GET', '/api/me');
   if (!S.user.role) return;
 
-  $('profile-name').textContent = `${showGreeting()}, ${S.user.name}!`;
-  $('profile-role').textContent = isAdmin() ? 'Admin' : 'Employee';
+  const initials = (S.user.name || 'U').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  $('profile-name').textContent = S.user.name;
+  $('profile-role').textContent = isAdmin() ? 'Administrator' : 'Employee';
   $('profile-role').classList.add(isAdmin() ? 'role-admin' : 'role-employee');
+  ['user-ava', 'sp-ava'].forEach(id => { if ($(id)) $(id).textContent = initials; });
+  if ($('um-name')) $('um-name').textContent = S.user.name;
+  if ($('um-role')) $('um-role').textContent = isAdmin() ? 'Administrator' : 'Employee';
 
   if (!isAdmin()) {
     // read-only mode: hide forms, edit/delete buttons and the stats dashboard
@@ -873,3 +966,165 @@ async function boot() {
   reload();
 }
 boot();
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   UI add-ons (Youssef): collapsible sidebar + live table search.
+   Fully additive — no existing function is modified.
+   ════════════════════════════════════════════════════════════════════════════ */
+(function () {
+  // Collapsible sidebar (remembers the choice per browser)
+  const KEY = 'ems.sidebarCollapsed';
+  try { if (localStorage.getItem(KEY) === '1') document.body.classList.add('sidebar-collapsed'); } catch (e) {}
+  const toggle = document.getElementById('sidebar-toggle');
+  if (toggle) toggle.addEventListener('click', () => {
+    const collapsed = document.body.classList.toggle('sidebar-collapsed');
+    try { localStorage.setItem(KEY, collapsed ? '1' : '0'); } catch (e) {}
+  });
+
+  // Live search: filters the rows of whichever table tab is open
+  const search = document.getElementById('global-search');
+  if (search) {
+    const activeTbody = () => {
+      const panel = document.querySelector('.tab-panel:not(.hidden)');
+      return panel ? panel.querySelector('tbody') : null;
+    };
+    const apply = () => {
+      const q = search.value.trim().toLowerCase();
+      const tb = activeTbody();
+      if (!tb) return;
+      tb.querySelectorAll('tr').forEach(tr => {
+        if (tr.querySelector('.empty-cell')) return;
+        tr.style.display = (!q || tr.textContent.toLowerCase().includes(q)) ? '' : 'none';
+      });
+    };
+    search.addEventListener('input', apply);
+    // clear the box when switching tabs so filters don't carry over
+    document.querySelectorAll('.nav-item').forEach(n =>
+      n.addEventListener('click', () => { search.value = ''; }));
+  }
+})();
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   Employees page controls (Youssef): search, dept filter, export, add, user menu
+   ════════════════════════════════════════════════════════════════════════════ */
+function exportEmployeesCSV() {
+  const rows = empFiltered();
+  const head = ['First name', 'Last name', 'Email', 'Phone', 'Department', 'Salary'];
+  const body = rows.map(e => [e.first_name, e.last_name, e.email || '', e.phone || '',
+                              e.department?.name || '', e.salary ?? '']);
+  const esc = c => `"${String(c).replace(/"/g, '""')}"`;
+  const csv = [head, ...body].map(r => r.map(esc).join(',')).join('\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = 'employees.csv'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+(function empControls() {
+  const search = document.getElementById('emp-search');
+  if (search) search.addEventListener('input', () => { S.empQuery = search.value; S.empPage = 1; renderEmployees(); });
+
+  const filter = document.getElementById('emp-dept-filter');
+  if (filter) filter.addEventListener('change', () => { S.empFilterDept = filter.value; S.empPage = 1; renderEmployees(); });
+
+  const exportBtn = document.getElementById('emp-export');
+  if (exportBtn) exportBtn.addEventListener('click', exportEmployeesCSV);
+
+  const filterBtn = document.getElementById('emp-filter-btn');
+  if (filterBtn) filterBtn.addEventListener('click', () => {
+    S.empQuery = ''; S.empFilterDept = ''; S.empPage = 1;
+    if (search) search.value = '';
+    renderEmployees();
+  });
+
+  const addBtn = document.getElementById('emp-add-trigger');
+  if (addBtn) addBtn.addEventListener('click', () => {
+    if (typeof clearEmpForm === 'function') clearEmpForm();
+    const fp = document.getElementById('emp-form-panel');
+    if (fp) { fp.classList.remove('hidden'); fp.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    const f = document.getElementById('emp-fname'); if (f) f.focus();
+  });
+
+  // user chip dropdown
+  const chip = document.getElementById('user-chip');
+  const menu = document.getElementById('user-menu');
+  if (chip && menu) {
+    const close = () => menu.classList.add('hidden');
+    chip.addEventListener('click', e => {
+      if (e.target.closest('.um-logout')) return;        // let the logout link work
+      e.stopPropagation();
+      menu.classList.toggle('hidden');
+    });
+    document.addEventListener('click', e => { if (!chip.contains(e.target)) close(); });
+  }
+})();
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   Data-tampering "security incident" mode (Youssef)
+   When corrupted records are present, the app enters an emergency red state:
+   a CRITICAL incident banner, a security event log, glitching names and a
+   red screen glow. Everything is driven by the real isCorrupted() detection.
+   ════════════════════════════════════════════════════════════════════════════ */
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function incidentBannerHTML(nBad, total, integrity) {
+  const shield = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+  const warn = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+  return `
+    <div class="incident">
+      <div class="incident-top">
+        <div class="incident-brand">${shield} ShubhamCorp</div>
+        <span class="incident-badge">${warn} SECURITY INCIDENT</span>
+      </div>
+      <div class="incident-alert">
+        <div class="incident-icon">${shield}</div>
+        <div>
+          <div class="incident-title">CRITICAL: DATA TAMPERING DETECTED</div>
+          <div class="incident-sub">Database integrity violation detected. Employee records have been modified. Immediate administrator attention required.</div>
+        </div>
+      </div>
+      <div class="incident-stats">
+        <div><div class="is-label">Affected records</div><div class="is-value">${pad2(nBad)} / ${pad2(total)}</div></div>
+        <div><div class="is-label">Data integrity</div><div class="is-value">${integrity}%</div></div>
+        <div><div class="is-label">Threat severity</div><div class="is-value">CRITICAL</div></div>
+      </div>
+    </div>`;
+}
+
+function securityLogHTML(nBad, total) {
+  const term = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
+  return `
+    <div class="panel seclog">
+      <div class="panel-head">${term} Security event log <span class="seclog-note">Illustrative events</span></div>
+      <div class="panel-body seclog-body">
+        <div class="log-line crit">[CRITICAL] Employee record integrity check failed.</div>
+        <div class="log-line warn">[WARNING] Suspicious employee data detected.</div>
+        <div class="log-line alert">[ALERT] ${nBad} of ${total} employee records affected.</div>
+        <div class="log-line sys">[SYSTEM] Awaiting administrator action.</div>
+      </div>
+    </div>`;
+}
+
+function updateBreachMode(rows, nBad) {
+  const banner = document.getElementById('breach-banner');
+  const log = document.getElementById('breach-log');
+  if (!banner || !log) return;
+  if (nBad > 0) {
+    const total = rows.length;
+    const integrity = total ? Math.round((1 - nBad / total) * 100) : 0;
+    if (!document.body.classList.contains('breach-mode')) {
+      document.body.classList.add('breach-mode');
+      banner.innerHTML = incidentBannerHTML(nBad, total, integrity);   // rebuild (re-triggers slide-in)
+    } else {
+      banner.innerHTML = incidentBannerHTML(nBad, total, integrity);
+    }
+    log.innerHTML = securityLogHTML(nBad, total);
+  } else {
+    document.body.classList.remove('breach-mode');
+    banner.innerHTML = '';
+    log.innerHTML = '';
+  }
+}
