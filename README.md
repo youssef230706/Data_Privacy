@@ -5,8 +5,10 @@ Course project (Data Privacy, CSCN26H). We take a small Flask **Employee Managem
 | Part | Owner | Attack script | Detection rule | Hardening |
 |------|-------|---------------|----------------|-----------|
 | Unauthorized access | Alyaa | `unauthorized_access.py` | `rule_unauthorized_access` in `detect.py` | auto-lock IP/account (HARDENING) |
-| Brute force | Habiba | `brute_force.py` | `rule_brute_force` (TODO) | TODO |
-| Data tampering | Youssef | `data_tamper.py` | `rule_data_tampering` (TODO) | TODO |
+| Brute force | Habiba | `brute_force.py` | `rule_brute_force` in `detect.py` | lockout after failed logins (HARDENING) |
+| Data tampering | Youssef | `data_tamper.py` | `rule_data_tampering` in `detect.py` | write-rate cap + admin password from `.env` (HARDENING) |
+
+Backup & recovery: `backup.py` (Alyaa), `restore.py` (Youssef), `verify_restore.py` (Habiba). Incident response: `INCIDENT_RUNBOOK.md`.
 
 > Only run the attack scripts against **your own local copy** (`http://127.0.0.1:5000`). All data is fake.
 
@@ -22,6 +24,10 @@ data_tamper.py          Attack: modifies / deletes employee records             
 normal_traffic.py       Normal employee browsing (baseline: should give 0 alerts)
 detect.py               Reads security.log, writes alerts.log (LOW / MEDIUM / HIGH)
 backup.py               Timestamped DB backup + SHA-256 hash, optional schedule (RPO)
+restore.py              Verified restore: hash check, keeps tampered DB as evidence
+verify_restore.py       Shows the damage, restores, proves every table matches, times it (RTO)
+INCIDENT_RUNBOOK.md     One-page incident runbook (roles, comms plan, RTO / RPO)
+test_logs/              Sample logs: normal_only.log (0 alerts), with_attacks.log
 .env.example            Template for .env (copy it, then edit)
 templates/, static/     Web UI (login page + single-page app)
 instance/company.db     SQLite database (auto-created, not committed)
@@ -132,13 +138,15 @@ python data_tamper.py --as-admin   # with stolen admin credentials (succeeds)
 
 ```bash
 python normal_traffic.py             # realistic pauses (1-4 s between clicks)
-python normal_traffic.py --fast      # short pauses, for testing
+python normal_traffic.py --fast      # short pauses, quick smoke test only (see note below)
 python normal_traffic.py --rounds 5
 ```
 
 This script simulates employees and the admin logging in correctly and browsing the same pages the web UI loads. Running `detect.py` afterwards must give **0 alerts** (no false positives).
 
-New normal behaviours are functions added to the `BEHAVIOURS` list. Placeholders are already in the file for normal logins with typos (Habiba) and normal admin edits (Youssef).
+Behaviours: employee browsing, admin viewing, normal logins with 1-2 typos (Habiba) and a normal admin edit (Youssef). New ones are functions added to the `BEHAVIOURS` list.
+
+> Use the realistic speed (no `--fast`) for the "0 alerts" baseline. With `--fast`, several normal admin edits can land inside 60 seconds and trigger the data-tampering rule.
 
 ---
 
@@ -164,8 +172,12 @@ Severity: **LOW < MEDIUM < HIGH**.
 |------|-----------|----------|
 | unauthorized_access | 1 denied access attempt | LOW |
 | unauthorized_access | 3 or more denied attempts from the same IP + user within 5 minutes (one MEDIUM per burst) | MEDIUM |
-| brute_force | TODO (Habiba) | |
-| data_tampering | TODO (Youssef) | |
+| brute_force | 5 or more failed logins for the same account from the same IP within 60 seconds (one MEDIUM per burst; lockout-blocked attempts also count) | MEDIUM |
+| brute_force | a successful login for that account/IP right after such a burst (password guessed) | HIGH |
+| data_tampering | any blocked write (`WRITE_DENIED`) | MEDIUM |
+| data_tampering | 3 or more modifications/deletions from the same IP + user within 60 seconds | HIGH |
+
+Why 5 for brute force: an honest user mistypes 1-2 times (see `normal_traffic.py`), while `brute_force.py` makes about 10 failures in a second. Tested: `test_logs/normal_only.log` gives 0 alerts, `test_logs/with_attacks.log` gives MEDIUM + HIGH.
 
 To add a rule, write `def rule_xxx(events): return [Alert(...), ...]` and add it to `RULES`. Each event has `.time`, `.name` (e.g. `LOGIN_FAILED`), `.ip`, `.user` and `.fields`.
 
@@ -208,7 +220,7 @@ The copy uses SQLite's online backup API, so it is safe while the app is running
 ```bash
 # BEFORE (no hardening)
 set HARDENING=off & python app.py           # terminal 1 (Windows cmd; PowerShell: $env:HARDENING="off"; python app.py)
-python normal_traffic.py --fast             # terminal 2
+python normal_traffic.py                    # terminal 2 (realistic speed)
 python detect.py                            #   -> 0 alerts
 python unauthorized_access.py               #   -> 11 DENIED, attacker never stopped
 python detect.py                            #   -> LOW + MEDIUM alerts
@@ -218,6 +230,32 @@ set HARDENING=on & python app.py
 python unauthorized_access.py --phase 2     #   -> 3 DENIED, then LOCKED
 python detect.py
 ```
+
+---
+
+## Demo: brute force (before/after)
+
+```bash
+# BEFORE (HARDENING=off in .env)
+python brute_force.py habiba      # -> PASSWORD CRACKED: habiba123
+python detect.py                  # -> MEDIUM (5 failures in 60s) + HIGH (success after failures)
+
+# AFTER (HARDENING=on in .env, restart the app)
+python brute_force.py habiba      # -> locked after 3 tries, "Password not found in list"
+python detect.py                  # -> MEDIUM "(lockout is already blocking them)"
+# restart the app afterwards: the lock also blocks the admin browser (same 127.0.0.1)
+```
+
+## Restore and verify (RTO)
+
+```bash
+python backup.py                  # clean backup BEFORE the attack
+python data_tamper.py --as-admin  # damage the data
+python verify_restore.py          # BEFORE table (DAMAGED) -> restore -> AFTER table (OK) -> DATA RECOVERED + time
+python verify_restore.py --check-only   # only show the damage, no restore
+```
+
+Measured restore + verification: **0.01 s**. Runbook RTO target: **15 minutes** (includes detection, decision and restart). RPO: **15 minutes** (backup interval).
 
 ---
 
