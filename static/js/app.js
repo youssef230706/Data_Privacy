@@ -28,9 +28,11 @@ const S = {
   projects:    [],
   dependents:  [],
   activeTab:   'dashboard',
+  revealSensitive: false,
   user:        null,            // { username, role, name } from /api/me
   empEdit: null, deptEdit: null, projEdit: null, depEdit: null,
   empSort: { col: 'name', asc: true },
+  auditData: [], auditFilter: 'all',
 };
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -72,6 +74,7 @@ const TAB_LABELS = {
   departments: 'Departments',
   projects:    'Projects',
   dependents:  'Dependents',
+  audit:       'Audit Log',
 };
 
 function navigate(tab) {
@@ -82,6 +85,7 @@ function navigate(tab) {
   $('bc-current').textContent = TAB_LABELS[tab];
   $('sb-tab').textContent = TAB_LABELS[tab];
   const wh = $('welcome-message'); if (wh) wh.style.display = (tab === 'dashboard') ? '' : 'none';
+  if (tab === 'audit') renderAudit();
 }
 
 document.querySelectorAll('.nav-item[data-tab]').forEach(btn =>   // real links (e.g. Security Alerts) navigate normally
@@ -412,8 +416,10 @@ function renderEmployees() {
       const init  = bad ? '☠' : ((e.first_name[0] || '?') + (e.last_name[0] || '')).toUpperCase();
       const avCls = bad ? 'av-breach' : AV_COLORS[Math.abs(e.id.charCodeAt(0) - 97) % AV_COLORS.length];
       const email = e.email ? e.email : '—';
-      const phone = e.phone ? e.phone : '—';
-      const salary = (e.salary === null || e.salary === undefined) ? '—' : inr(e.salary);
+      const reveal = S.revealSensitive;
+      const phone = e.phone ? (reveal ? e.phone : '•••• ••••') : '—';
+      const salary = (e.salary === null || e.salary === undefined) ? '—'
+                     : (reveal ? inr(e.salary) : '₹ ••••');
       const deptCell = e.department?.name
         ? `<span class="badge-pill ${deptPillClass(dept)}">${dept}</span>` : '<span class="muted">—</span>';
       return `
@@ -1128,3 +1134,151 @@ function updateBreachMode(rows, nBad) {
     log.innerHTML = '';
   }
 }
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   Account & privacy add-ons (Youssef): session idle-logout, field masking
+   toggle, change-password + admin account-unlock modal.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+// --- Session inactivity auto-logout (matches the server session timeout) ---
+(function idleLogout() {
+  const MINUTES = 15;
+  let timer = null;
+  const reset = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { window.location = '/logout'; }, MINUTES * 60 * 1000);
+  };
+  ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'].forEach(ev =>
+    document.addEventListener(ev, reset, { passive: true }));
+  reset();
+})();
+
+// --- Field masking toggle (salary & phone) ---
+(function maskToggle() {
+  const btn = document.getElementById('emp-reveal-btn');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    S.revealSensitive = !S.revealSensitive;
+    btn.classList.toggle('active', S.revealSensitive);
+    if (typeof renderEmployees === 'function') renderEmployees();
+  });
+})();
+
+// --- Account modal: change password + (admin) unlock locked accounts ---
+(function accountModal() {
+  const modal = document.getElementById('account-modal');
+  const openBtn = document.getElementById('um-account');
+  const closeBtn = document.getElementById('account-close');
+  if (!modal || !openBtn) return;
+
+  const open = () => {
+    modal.classList.remove('hidden');
+    document.getElementById('user-menu')?.classList.add('hidden');
+    ['pw-current', 'pw-new', 'pw-confirm'].forEach(id => { const el = $(id); if (el) el.value = ''; });
+    flash('pw-flash', true, '');
+    if (S.user && S.user.role === 'admin') {
+      document.getElementById('admin-locked-wrap').classList.remove('hidden');
+      loadLocked();
+    }
+  };
+  const close = () => modal.classList.add('hidden');
+  openBtn.addEventListener('click', open);
+  closeBtn.addEventListener('click', close);
+  modal.addEventListener('click', e => { if (e.target === modal) close(); });
+
+  document.getElementById('pw-save').addEventListener('click', async () => {
+    const cur = $('pw-current').value, nw = $('pw-new').value, cf = $('pw-confirm').value;
+    if (nw !== cf) { flash('pw-flash', false, 'New passwords do not match'); return; }
+    const r = await api('POST', '/api/change-password', { current: cur, new: nw });
+    if (r && r.ok) {
+      flash('pw-flash', true, 'Password updated');
+      ['pw-current', 'pw-new', 'pw-confirm'].forEach(id => $(id).value = '');
+    } else {
+      flash('pw-flash', false, (r && r.error) || 'Could not change password');
+    }
+  });
+
+  async function loadLocked() {
+    const list = document.getElementById('locked-list');
+    const items = await api('GET', '/api/admin/locked');
+    if (!Array.isArray(items) || !items.length) {
+      list.innerHTML = '<div class="locked-empty">Nothing is locked.</div>';
+      return;
+    }
+    list.innerHTML = items.map(it => `
+      <div class="locked-row">
+        <div><strong>${it.type}</strong> ${it.value}
+          <span class="locked-min">${it.minutes_left} min left</span></div>
+        <button class="btn btn-ghost btn-sm" data-type="${it.type}" data-value="${it.value}">Unlock</button>
+      </div>`).join('');
+    list.querySelectorAll('[data-type]').forEach(b => b.addEventListener('click', async () => {
+      await api('POST', '/api/admin/unlock', { type: b.dataset.type, value: b.dataset.value });
+      loadLocked();
+    }));
+  }
+})();
+
+
+// ── Audit Log viewer (Youssef) ───────────────────────────────────────────────
+const AUDIT_CAT = {
+  LOGIN_SUCCESS: 'auth', LOGIN_FAILED: 'auth', LOGOUT: 'auth', PASSWORD_CHANGED: 'auth',
+  DATA_CREATED: 'data', DATA_MODIFIED: 'data', DATA_DELETED: 'data',
+  WRITE_DENIED: 'denied', UNAUTHORIZED: 'denied', RATE_LIMITED: 'denied',
+  ACCOUNT_LOCKED: 'denied', ACCOUNT_UNLOCKED: 'auth', APP_START: 'sys',
+};
+const AUDIT_LABEL = {
+  LOGIN_SUCCESS: 'Login', LOGIN_FAILED: 'Login failed', LOGOUT: 'Logout',
+  PASSWORD_CHANGED: 'Password changed', DATA_CREATED: 'Record added',
+  DATA_MODIFIED: 'Record edited', DATA_DELETED: 'Record deleted',
+  WRITE_DENIED: 'Write denied', UNAUTHORIZED: 'Unauthorized', RATE_LIMITED: 'Rate limited',
+  ACCOUNT_LOCKED: 'Account locked', ACCOUNT_UNLOCKED: 'Account unlocked', APP_START: 'App start',
+};
+function escHtml(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+async function renderAudit() {
+  const tbody = $('audit-tbody');
+  if (!tbody) return;
+  tbody.innerHTML = '<tr><td colspan="5" class="audit-empty">Loading…</td></tr>';
+  const items = await api('GET', '/api/admin/audit-log');
+  S.auditData = Array.isArray(items) ? items : [];
+  paintAudit();
+}
+function paintAudit() {
+  const tbody = $('audit-tbody');
+  if (!tbody) return;
+  const f = S.auditFilter || 'all';
+  const rows = S.auditData.filter(e => f === 'all' || AUDIT_CAT[e.event] === f);
+  const cnt = $('audit-count'); if (cnt) cnt.textContent = rows.length + ' events';
+  const foot = $('audit-foot-info'); if (foot) foot.textContent = rows.length + ' shown';
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="audit-empty">No events for this filter.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(e => {
+    const cat = AUDIT_CAT[e.event] || 'sys';
+    const label = AUDIT_LABEL[e.event] || e.event;
+    return `<tr>
+      <td class="audit-time">${escHtml(e.time)}</td>
+      <td><span class="audit-badge audit-${cat}">${escHtml(label)}</span></td>
+      <td>${escHtml(e.user || '—')}</td>
+      <td class="audit-ip">${escHtml(e.ip || '—')}</td>
+      <td class="audit-detail">${escHtml(e.info || '')}</td>
+    </tr>`;
+  }).join('');
+}
+(function initAudit() {
+  const filters = $('audit-filters');
+  if (filters) filters.addEventListener('click', e => {
+    const b = e.target.closest('.tt-filter');
+    if (!b) return;
+    S.auditFilter = b.dataset.f;
+    filters.querySelectorAll('.tt-filter').forEach(x => x.classList.toggle('active', x === b));
+    paintAudit();
+  });
+  const rb = $('audit-refresh');
+  if (rb) rb.addEventListener('click', renderAudit);
+})();

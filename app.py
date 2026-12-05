@@ -37,7 +37,7 @@ from collections import defaultdict, deque
 from dotenv import load_dotenv
 
 
-from datetime import date
+from datetime import date, timedelta
 from flask import Flask, render_template, request, jsonify, g, session, redirect, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
 from log_chain import ChainedFileHandler
@@ -52,6 +52,12 @@ logging.basicConfig(
 app = Flask(__name__)
 app.secret_key = os.environ['SECRET_KEY']
 DATABASE = 'instance/company.db'
+
+# Session timeout (Youssef): the login cookie expires after this many minutes of
+# inactivity. SESSION_REFRESH_EACH_REQUEST (default True) makes it a sliding/idle
+# timeout, so activity keeps the session alive.
+SESSION_TIMEOUT_MIN = int(os.environ.get('SESSION_TIMEOUT_MINUTES', '15'))
+app.permanent_session_lifetime = timedelta(minutes=SESSION_TIMEOUT_MIN)
 
 
 # ── DB helpers ─────────────────────────────────────────────────────────────────
@@ -363,12 +369,17 @@ def check_access():
     if request.endpoint == 'static':
         return None
 
-    # 0) HARDENING: refuse everything from a locked IP / account
+    # 0) HARDENING: refuse everything from a locked IP / account.
+    #    Exception: a logged-in admin may always reach the account-management
+    #    endpoints (list locked accounts / unlock). Otherwise an admin sharing a
+    #    locked IP with an attacker could never clear the lock.
     if HARDENING:
         user = session.get('username')
         if request.endpoint == 'login' and request.method == 'POST':
             user = request.form.get('username', '').strip().lower()
-        if is_locked(client_ip(), user):
+        admin_managing = (session.get('role') == 'admin'
+                          and request.path.startswith('/api/admin/'))
+        if not admin_managing and is_locked(client_ip(), user):
             return locked_response()
 
     # login page is open to everyone
@@ -385,15 +396,19 @@ def check_access():
             log_unauthorized('not_logged_in')
         return redirect(url_for('login'))
 
+    # any logged-in user may change their own password (not a record write)
+    if request.endpoint == 'change_password':
+        return None
+
     # 2) only admins may add / edit / delete (POST, PUT, DELETE)
     #    (data-tampering logging + hardening for writes is Youssef's part)
     if request.path.startswith('/api/') and request.method != 'GET':
         if session.get('role') != 'admin':
             log_write_denied('not_admin')
             return jsonify({'error': 'Admins only: employees have read-only access'}), 403
-        # even a logged-in admin cannot change records faster than the cap:
-        # this stops a stolen/compromised admin session from wiping the data
-        if over_write_rate_limit(client_ip(), session.get('username')):
+        # the write cap guards record changes; account/admin endpoints are exempt
+        is_record_write = not request.path.startswith('/api/admin/')
+        if is_record_write and over_write_rate_limit(client_ip(), session.get('username')):
             log_write_denied('rate_limited')
             return jsonify({'error': 'Too many changes too quickly - temporarily throttled',
                             'status': 'RATE_LIMITED'}), 429
@@ -431,6 +446,7 @@ def login():
         user = query("SELECT * FROM users WHERE username=?", (username,), one=True)
         if user and check_password_hash(user['password_hash'], request.form.get('password', '')):
             session.clear()
+            session.permanent = True        # start the inactivity timeout
             session['user_id']  = user['id']
             session['username'] = user['username']
             session['role']     = user['role']
@@ -506,6 +522,126 @@ def me():
         WHERE u.id = ?""", (session['user_id'],), one=True)
     name = f"{row['first_name']} {row['last_name']}" if row['first_name'] else row['username'].title()
     return jsonify({'username': row['username'], 'role': row['role'], 'name': name})
+
+
+# ── Account: password policy, change password, admin unlock (Youssef) ───────────
+
+def password_policy_error(pw):
+    """Return an error string if the password is too weak, else None."""
+    pw = pw or ''
+    if len(pw) < 8:
+        return 'Password must be at least 8 characters'
+    if not any(c.isalpha() for c in pw):
+        return 'Password must contain a letter'
+    if not any(c.isdigit() for c in pw):
+        return 'Password must contain a number'
+    return None
+
+
+@app.route('/api/change-password', methods=['POST'])
+def change_password():
+    d = request.json or {}
+    current, new = d.get('current', ''), d.get('new', '')
+    user = query("SELECT * FROM users WHERE id=?", (session['user_id'],), one=True)
+    if not user or not check_password_hash(user['password_hash'], current):
+        logging.warning("PASSWORD_CHANGE_FAILED | user=%s | ip=%s | reason=wrong_current",
+                        session.get('username'), client_ip())
+        return jsonify({'error': 'Current password is incorrect'}), 400
+    err = password_policy_error(new)
+    if err:
+        return jsonify({'error': err}), 400
+    mutate("UPDATE users SET password_hash=? WHERE id=?",
+           (generate_password_hash(new), session['user_id']))
+    logging.info("PASSWORD_CHANGED | user=%s | ip=%s", session.get('username'), client_ip())
+    return jsonify({'ok': True})
+
+
+@app.route('/api/admin/locked', methods=['GET'])
+def admin_locked():
+    if session.get('role') != 'admin':
+        log_unauthorized('not_admin')
+        return jsonify({'error': 'Admins only'}), 403
+    now = time.time()
+    with _lock_guard:
+        items = [{'type': k[0], 'value': k[1], 'minutes_left': round((until - now) / 60, 1)}
+                 for k, until in _locked_until.items() if until > now]
+    return jsonify(items)
+
+
+@app.route('/api/admin/unlock', methods=['POST'])
+def admin_unlock():
+    if session.get('role') != 'admin':
+        log_write_denied('not_admin')
+        return jsonify({'error': 'Admins only'}), 403
+    d = request.json or {}
+    key = (d.get('type'), d.get('value'))
+    with _lock_guard:
+        _locked_until.pop(key, None)
+        _denials.pop(key, None)
+        _write_times.pop(key, None)
+    logging.warning("ACCOUNT_UNLOCKED | by=%s | target=%s:%s | ip=%s",
+                    session.get('username'), key[0], key[1], client_ip())
+    return jsonify({'ok': True})
+
+
+# ── Audit log viewer (Youssef) ──────────────────────────────────────────────────
+# Admin-only, read-only view of the security events the system records. Parses the
+# same security.log that detect.py reads, so admins can see logins, data changes,
+# denied writes and lockouts without opening the raw file. HTTP access noise from
+# Werkzeug is filtered out; only named security events are returned.
+AUDIT_EVENTS = {
+    'LOGIN_SUCCESS', 'LOGIN_FAILED', 'LOGOUT', 'PASSWORD_CHANGED',
+    'DATA_CREATED', 'DATA_MODIFIED', 'DATA_DELETED',
+    'WRITE_DENIED', 'UNAUTHORIZED', 'RATE_LIMITED',
+    'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED', 'APP_START',
+}
+
+
+@app.route('/api/admin/audit-log', methods=['GET'])
+def admin_audit_log():
+    if session.get('role') != 'admin':
+        log_unauthorized('not_admin')
+        return jsonify({'error': 'Admins only'}), 403
+
+    path = os.environ.get('LOG_FILE', 'security.log')
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        lines = []
+
+    entries = []
+    for line in lines:
+        line = line.rstrip('\n')
+        # line format: "TIMESTAMP - LEVEL - MESSAGE"
+        parts = line.split(' - ', 2)
+        if len(parts) < 3:
+            continue
+        ts, level, msg = parts[0], parts[1], parts[2]
+        event = msg.split(' | ', 1)[0].strip()
+        if event not in AUDIT_EVENTS:
+            continue  # skip Werkzeug HTTP access lines
+        fields = {}
+        for seg in msg.split(' | ')[1:]:
+            if '=' in seg:
+                k, v = seg.split('=', 1)
+                fields[k.strip()] = v.strip()
+        # build a compact "info" string from the remaining fields
+        info_keys = [k for k in ('method', 'table', 'record', 'endpoint',
+                                 'reason', 'result', 'locked', 'minutes', 'target', 'by')
+                     if k in fields]
+        info = ' · '.join(f"{k}={fields[k]}" for k in info_keys)
+        entries.append({
+            'time':  ts,
+            'level': level,
+            'event': event,
+            'user':  fields.get('user', ''),
+            'ip':    fields.get('ip', ''),
+            'info':  info,
+        })
+
+    entries.reverse()          # newest first
+    return jsonify(entries[:300])
 
 
 # ── Page ───────────────────────────────────────────────────────────────────────
