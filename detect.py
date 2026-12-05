@@ -214,6 +214,110 @@ def rule_brute_force(events):
     return alerts
 
 
+# Password spraying (Habiba) — one IP, MANY accounts
+# This catches what rule_brute_force misses: instead of hammering one account,
+# the attacker tries one or two common passwords against lots of accounts, so no
+# single account reaches 5 failures. We look at the IP instead of the account.
+SPRAY_WINDOW = timedelta(minutes=5)
+SPRAY_ACCOUNTS = 3          # distinct accounts attacked from one IP
+
+
+def rule_brute_force_spray(events):
+    """Credential spraying: one IP fails logins across several accounts.
+
+    - failed logins for 3+ different accounts from the same IP in 5 min -> MEDIUM
+      (one MEDIUM per IP burst; more accounts in the same burst are folded in)
+
+    A normal shared machine (e.g. one office PC, one 127.0.0.1 in our lab) might
+    see two people mistype, so the line is drawn at three different accounts.
+    """
+    alerts = []
+    recent = defaultdict(deque)     # ip -> deque of (time, user) failed logins in the window
+    flagged = set()                 # ips already reported for the current burst
+
+    for e in events:
+        is_fail = e.name == "LOGIN_FAILED"
+        is_blocked = (e.name == "ACCESS_BLOCKED_LOCKED"
+                      and e.fields.get("endpoint") == "/login"
+                      and e.fields.get("method") == "POST")
+        is_success = e.name == "LOGIN_SUCCESS"
+        if not (is_fail or is_blocked or is_success):
+            continue
+
+        q = recent[e.ip]
+        # a user who logs in successfully was a real user mistyping, not a sprayed
+        # account - drop their failures so honest typos never look like spraying
+        if is_success:
+            filtered = deque((t, u) for t, u in q if u != e.user)
+            recent[e.ip] = filtered
+            if not filtered:
+                flagged.discard(e.ip)
+            continue
+
+        q.append((e.time, e.user))
+        while q and e.time - q[0][0] > SPRAY_WINDOW:
+            q.popleft()
+        accounts = {u for _, u in q}
+
+        if not accounts:
+            flagged.discard(e.ip)
+        elif len(accounts) >= SPRAY_ACCOUNTS and e.ip not in flagged:
+            flagged.add(e.ip)
+            alerts.append(Alert(e.time, e.ip, e.user, MEDIUM, "brute_force_spray",
+                                f"failed logins for {len(accounts)} different accounts "
+                                f"from one IP within 5 min - possible password spraying"))
+    return alerts
+
+
+# Slow brute force (Habiba) — one account, guesses spread out to dodge the 5-in-60s rule
+SLOW_WINDOW = timedelta(hours=1)
+SLOW_THRESHOLD = 10         # failures for one account from one IP in an hour
+
+
+def rule_brute_force_slow(events):
+    """Low-and-slow guessing: enough failures to be an attack, but spread over an
+    hour so no 60-second window ever reaches 5.
+
+    - 10+ failed logins for the same IP/account in 1 hour -> MEDIUM
+      (one MEDIUM per hour-long burst)
+
+    A forgetful user does not fail ten times in an hour, so this stays quiet on
+    the normal-traffic baseline.
+    """
+    alerts = []
+    recent = defaultdict(deque)     # (ip, user) -> failed-login times in the hour window
+    flagged = set()
+
+    for e in events:
+        is_fail = e.name == "LOGIN_FAILED"
+        is_blocked = (e.name == "ACCESS_BLOCKED_LOCKED"
+                      and e.fields.get("endpoint") == "/login"
+                      and e.fields.get("method") == "POST")
+        is_success = e.name == "LOGIN_SUCCESS"
+        if not (is_fail or is_blocked or is_success):
+            continue
+
+        key = (e.ip, e.user)
+        if is_success:
+            recent[key].clear()     # legit user got in: not a slow attack
+            flagged.discard(key)
+            continue
+
+        q = recent[key]
+        q.append(e.time)
+        while q and e.time - q[0] > SLOW_WINDOW:
+            q.popleft()
+
+        if not q:
+            flagged.discard(key)
+        elif len(q) >= SLOW_THRESHOLD and key not in flagged:
+            flagged.add(key)
+            alerts.append(Alert(e.time, e.ip, e.user, MEDIUM, "brute_force_slow",
+                                f"{len(q)} failed logins for one account in 1 hour "
+                                f"- possible slow brute force"))
+    return alerts
+
+
 # Data tampering (Youssef)
 TAMPER_WINDOW = timedelta(seconds=60)
 TAMPER_THRESHOLD = 3
@@ -261,8 +365,10 @@ def rule_data_tampering(events):
 
 RULES = [
     rule_unauthorized_access,
-    rule_brute_force,       # Habiba
-    rule_data_tampering,    # Youssef
+    rule_brute_force,           # Habiba
+    rule_brute_force_spray,     # Habiba
+    rule_brute_force_slow,      # Habiba
+    rule_data_tampering,        # Youssef
 ]
 
 

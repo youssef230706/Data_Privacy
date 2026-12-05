@@ -27,6 +27,7 @@ import time
 import restore as rs      # Youssef's restore.py (same folder)
 
 LOG_FILE = os.environ.get("LOG_FILE", "security.log")
+HISTORY_FILE = os.environ.get("RESTORE_HISTORY_FILE", "restore_history.log")
 TABLES = ["departments", "employees", "projects", "dependents", "users"]
 
 
@@ -81,7 +82,11 @@ def main():
                     help="only compare the current database with the backup")
     args = ap.parse_args()
 
-    logging.basicConfig(filename=LOG_FILE, level=logging.INFO,
+    # Write our own result to restore_history.log, NOT security.log. security.log
+    # is sealed by Alyaa's HMAC chain from inside the app; writing to it from this
+    # external script would show up as an INSERTED line in verify_logs.py. Keeping
+    # our record separate means the two tools never collide.
+    logging.basicConfig(filename=HISTORY_FILE, level=logging.INFO,
                         format="%(asctime)s - %(levelname)s - %(message)s")
 
     print("=" * 66)

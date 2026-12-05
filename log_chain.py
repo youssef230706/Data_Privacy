@@ -106,7 +106,12 @@ class ChainedFileHandler(logging.FileHandler):
 
     def __init__(self, filename, key=None, chain_file=None, mode="a",
                  encoding=None, errors="backslashreplace"):
-        super().__init__(filename, mode, encoding=encoding, errors=errors)
+        # The 'errors' argument on FileHandler exists only on Python 3.9+.
+        # Fall back gracefully on older Python (e.g. 3.7) so the app still runs.
+        try:
+            super().__init__(filename, mode, encoding=encoding, errors=errors)
+        except TypeError:
+            super().__init__(filename, mode, encoding=encoding)
         self.key = key if key is not None else get_key()
         self.chain_file = chain_file or chain_path_for(filename)
         self.enabled = bool(self.key)
