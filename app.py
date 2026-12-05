@@ -40,9 +40,12 @@ from dotenv import load_dotenv
 from datetime import date
 from flask import Flask, render_template, request, jsonify, g, session, redirect, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
+from log_chain import ChainedFileHandler
 load_dotenv()
+# Same file, same line format as before. ChainedFileHandler (Alyaa) also appends
+# an HMAC-SHA256 hash-chain entry per line to security.chain (see verify_logs.py).
 logging.basicConfig(
-    filename=os.environ.get('LOG_FILE', 'security.log'),
+    handlers=[ChainedFileHandler(os.environ.get('LOG_FILE', 'security.log'))],
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
@@ -377,6 +380,9 @@ def check_access():
         if request.path.startswith('/api/'):
             log_unauthorized('not_logged_in')
             return jsonify({'error': 'Please log in first'}), 401
+        if request.path.startswith('/admin/'):
+            # admin pages (alerts dashboard): refuse + log so detection sees it
+            log_unauthorized('not_logged_in')
         return redirect(url_for('login'))
 
     # 2) only admins may add / edit / delete (POST, PUT, DELETE)
@@ -443,6 +449,53 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for('login'))
+
+
+# ── Security alerts dashboard (Alyaa) ──────────────────────────────────────────
+# Admin-only page that shows alerts.log (written by detect.py / detect.py --watch).
+# Everyone else is refused and logged as UNAUTHORIZED_ACCESS. All values are
+# rendered by Jinja with autoescaping, so text from the log cannot inject HTML.
+
+ALERTS_FILE = os.environ.get('ALERTS_FILE', 'alerts.log')
+SEVERITIES = ('LOW', 'MEDIUM', 'HIGH')
+
+
+def read_alerts(path=ALERTS_FILE):
+    """alerts.log -> list of dicts, newest first. Skips the header and bad lines."""
+    rows = []
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            for raw in f:
+                raw = raw.strip()
+                if not raw or raw.startswith('#'):
+                    continue
+                parts = [p.strip() for p in raw.split('|', 5)]
+                if len(parts) != 6 or parts[3].upper() not in SEVERITIES:
+                    continue
+                rows.append({'time': parts[0], 'ip': parts[1], 'user': parts[2],
+                             'severity': parts[3].upper(), 'rule': parts[4], 'details': parts[5]})
+    except FileNotFoundError:
+        pass
+    rows.reverse()                                       # equal times: newest line first
+    rows.sort(key=lambda r: r['time'], reverse=True)     # stable sort keeps that order
+    return rows
+
+
+@app.route('/admin/alerts')
+def admin_alerts():
+    if session.get('role') != 'admin':
+        log_unauthorized('not_admin')
+        return render_template('admin_alerts.html', denied=True), 403
+    severity = request.args.get('severity', 'ALL').upper()
+    if severity not in SEVERITIES:
+        severity = 'ALL'
+    alerts = read_alerts()
+    counts = {s: sum(a['severity'] == s for a in alerts) for s in SEVERITIES}
+    shown = alerts if severity == 'ALL' else [a for a in alerts if a['severity'] == severity]
+    return render_template('admin_alerts.html', denied=False, alerts=shown, counts=counts,
+                           total=len(alerts), severity=severity, severities=SEVERITIES,
+                           user=session.get('username'),
+                           updated=time.strftime('%Y-%m-%d %H:%M:%S'))
 
 
 @app.route('/api/me', methods=['GET'])

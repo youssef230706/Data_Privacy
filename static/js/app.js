@@ -84,7 +84,7 @@ function navigate(tab) {
   const wh = $('welcome-message'); if (wh) wh.style.display = (tab === 'dashboard') ? '' : 'none';
 }
 
-document.querySelectorAll('.nav-item').forEach(btn =>
+document.querySelectorAll('.nav-item[data-tab]').forEach(btn =>   // real links (e.g. Security Alerts) navigate normally
   btn.addEventListener('click', () => navigate(btn.dataset.tab))
 );
 

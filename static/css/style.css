@@ -1415,3 +1415,6 @@ body.breach-mode tbody tr.corrupted .td-name { animation: glitch 2s infinite; }
 }
 /* corrupted rows: tint the department pill red too */
 tbody tr.corrupted .badge-pill { background:rgba(217,54,54,.16) !important; color:#ff8080 !important; }
+
+/* ── Security Alerts link in the admin sidebar (Alyaa) ─────────────────── */
+a.nav-item.nav-link { text-decoration: none; }

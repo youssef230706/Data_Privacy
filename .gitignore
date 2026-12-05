@@ -42,3 +42,7 @@ backups/
 
 # Incident evidence (restore.py)
 evidence/
+
+# Tamper-proof log hash chain (log_chain.py / verify_logs.py)
+security.chain
+*.chain

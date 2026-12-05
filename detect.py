@@ -16,10 +16,19 @@ Usage:
     python detect.py
     python detect.py --log security.log --out alerts.log
     python detect.py --since "2026-12-03 10:00:00"    # ignore older log lines
+    python detect.py --watch                          # real-time: print new alerts live
+    python detect.py --watch --all                    # ...also report alerts already in the log
 """
 import argparse
+import os
+import queue
 import re
-from collections import defaultdict, deque
+import smtplib
+import sys
+import threading
+import time
+from collections import Counter, defaultdict, deque
+from email.message import EmailMessage
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -67,6 +76,20 @@ class Alert:
 
 # ── Parsing ────────────────────────────────────────────────────────────────────
 
+def parse_line(raw):
+    """One log line -> Event, or None for lines that are not security events."""
+    m = LINE_RE.match(raw.rstrip("\n"))
+    if not m:
+        return None                           # werkzeug request lines, startup text, ...
+    t = datetime.strptime(m["time"], TIME_FMT) + timedelta(milliseconds=int(m["ms"]))
+    fields = {}
+    for part in m["rest"].split("|"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            fields[k.strip()] = v.strip()
+    return Event(t, m["level"], m["event"], fields)
+
+
 def parse_log(path, since=None):
     events = []
     try:
@@ -76,18 +99,12 @@ def parse_log(path, since=None):
         return events
     with f:
         for raw in f:
-            m = LINE_RE.match(raw.rstrip("\n"))
-            if not m:
-                continue                      # werkzeug request lines, startup text, ...
-            t = datetime.strptime(m["time"], TIME_FMT) + timedelta(milliseconds=int(m["ms"]))
-            if since and t < since:
+            e = parse_line(raw)
+            if e is None:
                 continue
-            fields = {}
-            for part in m["rest"].split("|"):
-                if "=" in part:
-                    k, v = part.split("=", 1)
-                    fields[k.strip()] = v.strip()
-            events.append(Event(t, m["level"], m["event"], fields))
+            if since and e.time < since:
+                continue
+            events.append(e)
     events.sort(key=lambda e: e.time)
     return events
 
@@ -265,12 +282,226 @@ def run(log_path, out_path, since=None):
     return events, alerts
 
 
+# ── Real-time mode: python detect.py --watch (Alyaa) ───────────────────────────
+# Follows the log like `tail -f`. Every time new lines arrive, ALL rules above are
+# re-run over every event seen so far (so burst/threshold logic works exactly as
+# in the one-time run) and only alerts that were not reported before are printed,
+# colour-coded, appended to alerts.log and (optionally) e-mailed.
+
+COLOURS = {LOW: "\033[96m", MEDIUM: "\033[93m", HIGH: "\033[1;91m"}   # cyan / yellow / bold red
+RESET = "\033[0m"
+ALERTS_HEADER = "# time | ip | user | severity | rule | details\n"
+
+
+def _env_on(name, default="off"):
+    return os.environ.get(name, default).strip().lower() in ("on", "1", "true", "yes")
+
+
+class EmailNotifier:
+    """Optional e-mail for MEDIUM/HIGH alerts. OFF unless ALERT_EMAIL_ENABLED=on.
+
+    Sends from a background thread, so a slow or broken SMTP server never
+    blocks or crashes the watcher: errors are printed as warnings only.
+    """
+
+    def __init__(self):
+        self.enabled = _env_on("ALERT_EMAIL_ENABLED")
+        self.host = os.environ.get("ALERT_EMAIL_HOST", "").strip()
+        self.port = int(os.environ.get("ALERT_EMAIL_PORT", "587") or 587)
+        self.use_tls = _env_on("ALERT_EMAIL_USE_TLS", "on")
+        self.user = os.environ.get("ALERT_EMAIL_USER", "").strip()
+        self.password = os.environ.get("ALERT_EMAIL_PASSWORD", "")
+        self.sender = os.environ.get("ALERT_EMAIL_FROM", "").strip() or self.user
+        self.to = [a.strip() for a in os.environ.get("ALERT_EMAIL_TO", "").split(",") if a.strip()]
+        level = os.environ.get("ALERT_EMAIL_MIN_SEVERITY", MEDIUM).strip().upper()
+        self.min_level = SEVERITY_ORDER.get(level, SEVERITY_ORDER[MEDIUM])
+        self.min_level = max(self.min_level, SEVERITY_ORDER[MEDIUM])   # only MEDIUM / HIGH
+        self.queue = queue.Queue()
+        self.thread = None
+        if self.enabled and not (self.host and self.sender and self.to):
+            print("[!] ALERT_EMAIL_ENABLED=on but ALERT_EMAIL_HOST / _FROM / _TO are not all set "
+                  "- e-mail notifications disabled.")
+            self.enabled = False
+        if self.enabled:
+            self.thread = threading.Thread(target=self._worker, daemon=True)
+            self.thread.start()
+
+    def describe(self):
+        if not self.enabled:
+            return "off"
+        lvl = [s for s, n in SEVERITY_ORDER.items() if n == self.min_level][0]
+        return f"on ({lvl}+ -> {', '.join(self.to)} via {self.host}:{self.port})"
+
+    def notify(self, alert):
+        if self.enabled and SEVERITY_ORDER[alert.severity] >= self.min_level:
+            self.queue.put(alert)
+
+    def _worker(self):
+        while True:
+            alert = self.queue.get()
+            if alert is None:
+                return
+            try:
+                msg = EmailMessage()
+                msg["Subject"] = f"[{alert.severity}] Security alert: {alert.rule} ({alert.user} @ {alert.ip})"
+                msg["From"] = self.sender
+                msg["To"] = ", ".join(self.to)
+                msg.set_content("A security alert was raised by detect.py --watch:\n\n"
+                                f"  time     : {alert.time.strftime(TIME_FMT)}\n"
+                                f"  severity : {alert.severity}\n"
+                                f"  rule     : {alert.rule}\n"
+                                f"  user     : {alert.user}\n"
+                                f"  ip       : {alert.ip}\n"
+                                f"  details  : {alert.details}\n")
+                with smtplib.SMTP(self.host, self.port, timeout=15) as s:
+                    if self.use_tls:
+                        s.starttls()
+                    if self.user:
+                        s.login(self.user, self.password)
+                    s.send_message(msg)
+                print(f"    [mail] sent {alert.severity} alert to {', '.join(self.to)}", flush=True)
+            except Exception as exc:                     # never crash the watcher
+                print(f"    [mail] could not send e-mail: {exc}", flush=True)
+
+    def close(self, timeout=10):
+        if self.thread:
+            self.queue.put(None)
+            self.thread.join(timeout)
+
+
+def _use_colour(no_colour):
+    if no_colour or os.environ.get("NO_COLOR") or not sys.stdout.isatty():
+        return False
+    if os.name == "nt":
+        os.system("")          # turns on ANSI colour support in the Windows console
+    return True
+
+
+def _alerts_file_lines(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return Counter(l.rstrip("\n") for l in f if l.strip() and not l.startswith("#"))
+    except FileNotFoundError:
+        return Counter()
+
+
+def _append_alert(path, alert):
+    new = not os.path.exists(path) or os.path.getsize(path) == 0
+    with open(path, "a", encoding="utf-8") as f:
+        if new:
+            f.write(ALERTS_HEADER)
+        f.write(alert.line() + "\n")
+
+
+def watch(log_path, out_path, interval=1.0, show_existing=False, no_colour=False):
+    try:
+        from dotenv import load_dotenv          # ALERT_EMAIL_* settings
+        load_dotenv()
+    except ImportError:
+        pass
+    colour = _use_colour(no_colour)
+    mailer = EmailNotifier()
+
+    print("=" * 70)
+    print(f"  LIVE DETECTION  -  watching {log_path}   (Ctrl+C to stop)")
+    print(f"  alerts are appended to {out_path}   |   e-mail: {mailer.describe()}")
+    print("=" * 70, flush=True)
+
+    events = []                 # every security event seen so far
+    reported = Counter()        # alert lines already handled (multiset: no duplicates)
+    in_file = _alerts_file_lines(out_path)   # already in alerts.log -> don't append twice
+    offset, partial = 0, b""
+    # lines already in the log when we start are history, not "new": they are
+    # analysed silently (so later alerts know the context) unless --all is given
+    silent = os.path.exists(log_path) and not show_existing
+    waiting_msg = False
+    total_new = 0
+
+    try:
+        while True:
+            if not os.path.exists(log_path):
+                if not waiting_msg:
+                    print(f"[i] {log_path} does not exist yet - waiting for it...", flush=True)
+                    waiting_msg = True
+                if offset:                       # log was deleted: start over when it returns
+                    events, reported, offset, partial = [], Counter(), 0, b""
+                silent = False
+                time.sleep(interval)
+                continue
+            if waiting_msg:
+                print(f"[i] {log_path} found - watching.", flush=True)
+                waiting_msg = False
+
+            size = os.path.getsize(log_path)
+            if size < offset:                    # truncated / replaced: start over
+                print(f"[i] {log_path} was truncated or replaced - starting over.", flush=True)
+                events, reported, offset, partial = [], Counter(), 0, b""
+                silent = False
+
+            if size > offset:
+                with open(log_path, "rb") as f:
+                    f.seek(offset)
+                    chunk = f.read(size - offset)
+                offset += len(chunk)
+                lines = (partial + chunk).split(b"\n")
+                partial = lines.pop()            # unfinished last line: wait for the rest
+                new_events = [e for e in (parse_line(l.decode("utf-8", errors="replace").rstrip("\r"))
+                                          for l in lines) if e is not None]
+                if new_events:
+                    events.extend(new_events)
+                    events.sort(key=lambda e: e.time)
+                    alerts = []
+                    for rule in RULES:
+                        alerts.extend(rule(events))
+                    alerts.sort(key=lambda a: a.time)
+
+                    left = Counter(reported)
+                    fresh = []
+                    for a in alerts:
+                        if left[a.line()] > 0:
+                            left[a.line()] -= 1
+                        else:
+                            fresh.append(a)
+                    reported = Counter(a.line() for a in alerts)
+
+                    if silent:
+                        print(f"[i] {len(events)} existing event(s) / {len(alerts)} existing alert(s) "
+                              f"already in the log - showing only NEW alerts from now on.", flush=True)
+                    else:
+                        for a in fresh:
+                            total_new += 1
+                            text = f"[ALERT] {a.line()}"
+                            print(f"{COLOURS[a.severity]}{text}{RESET}" if colour else text, flush=True)
+                            if in_file[a.line()] > 0:
+                                in_file[a.line()] -= 1      # detect.py already wrote this one
+                            else:
+                                _append_alert(out_path, a)
+                            mailer.notify(a)
+            silent = False
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print(f"\nStopped watching. {total_new} new alert(s) this session (saved in {out_path}).")
+    finally:
+        mailer.close()
+
+
 def main():
     ap = argparse.ArgumentParser(description="Detect attacks in the app log")
     ap.add_argument("--log", default="security.log")
     ap.add_argument("--out", default="alerts.log")
     ap.add_argument("--since", help='only analyse lines at/after "YYYY-MM-DD HH:MM:SS"')
+    ap.add_argument("--watch", action="store_true",
+                    help="real-time mode: follow the log and print new alerts as they happen")
+    ap.add_argument("--all", action="store_true",
+                    help="with --watch: also report alerts for lines already in the log")
+    ap.add_argument("--interval", type=float, default=1.0, help="with --watch: seconds between checks")
+    ap.add_argument("--no-color", action="store_true", help="with --watch: plain text output")
     args = ap.parse_args()
+
+    if args.watch:
+        watch(args.log, args.out, args.interval, args.all, args.no_color)
+        return
+
     since = datetime.strptime(args.since, TIME_FMT) if args.since else None
 
     events, alerts = run(args.log, args.out, since)

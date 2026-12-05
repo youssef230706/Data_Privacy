@@ -22,7 +22,9 @@ unauthorized_access.py  Attack: requests protected data without permission      
 brute_force.py          Attack: password guessing                                (Habiba)
 data_tamper.py          Attack: modifies / deletes employee records              (Youssef)
 normal_traffic.py       Normal employee browsing (baseline: should give 0 alerts)
-detect.py               Reads security.log, writes alerts.log (LOW / MEDIUM / HIGH)
+detect.py               Reads security.log, writes alerts.log (LOW / MEDIUM / HIGH); --watch = live alerts
+log_chain.py            HMAC-SHA256 hash chain for security.log -> security.chain   (Alyaa)
+verify_logs.py          Proves security.log was not edited / deleted / inserted into (Alyaa)
 backup.py               Timestamped DB backup + SHA-256 hash, optional schedule (RPO)
 restore.py              Verified restore: hash check, keeps tampered DB as evidence
 verify_restore.py       Shows the damage, restores, proves every table matches, times it (RTO)
@@ -256,6 +258,75 @@ python verify_restore.py --check-only   # only show the damage, no restore
 ```
 
 Measured restore + verification: **0.01 s**. Runbook RTO target: **15 minutes** (includes detection, decision and restart). RPO: **15 minutes** (backup interval).
+
+---
+
+## Extra features (Alyaa)
+
+### 1. Real-time alerts: `python detect.py --watch`
+
+```bash
+python detect.py --watch            # follow security.log live, print NEW alerts as they happen
+python detect.py --watch --all      # also report the alerts already in the log
+python detect.py --watch --no-color # plain output (colours are off automatically when piped)
+```
+
+- Follows `security.log` like `tail -f` and runs **all** rules (unauthorized access, brute force, data tampering) on every new line. Alerts are colour-coded: LOW = cyan, MEDIUM = yellow, HIGH = red.
+- Every new alert is appended to `alerts.log` (same format as `detect.py`), so the dashboard shows it.
+- No duplicates: the rules are re-run over all events seen so far, and only alerts not reported before are shown. The result is the same set of alerts as a one-time `python detect.py` run.
+- Works if the log is empty, does not exist yet, or is truncated/replaced. Ctrl+C stops it cleanly.
+- Optional e-mail for MEDIUM/HIGH alerts (off by default). Set `ALERT_EMAIL_ENABLED=on` and `ALERT_EMAIL_HOST/PORT/USE_TLS/USER/PASSWORD/FROM/TO` in `.env` (see `.env.example`; for Gmail use an App Password). Mail is sent in the background, and a wrong or missing setting only prints a warning.
+- `python detect.py` without `--watch` works exactly as before.
+
+### 2. Tamper-proof logs: `security.chain` + `verify_logs.py`
+
+An attacker who gets into the server may edit or delete log lines to hide what they did. `security.log` itself is **not changed**. For every line the app writes, `log_chain.py` adds one entry to `security.chain`:
+
+```
+<line_no> <chain_hmac> <line_hmac>
+chain_hmac = HMAC-SHA256(LOG_HMAC_KEY, previous chain_hmac + line)    (first entry: previous = 64 zeros)
+line_hmac  = HMAC-SHA256(LOG_HMAC_KEY, line)                           (pinpoints the changed line)
+```
+
+Without `LOG_HMAC_KEY` nobody can write matching entries. When the app restarts, the chain continues from the last entry. The first time, the lines already in `security.log` are sealed.
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"   # put this in .env as LOG_HMAC_KEY
+python verify_logs.py                                      # -> LOG INTEGRITY OK (N lines), exit code 0
+python verify_logs.py --log copy.log --chain security.chain
+```
+
+If something changed, it lists `MODIFIED` / `DELETED` / `INSERTED` (and `CHAIN_BROKEN` if `security.chain` itself was edited) with line numbers, prints `LOG TAMPERED!` and exits with code 1.
+
+Notes:
+- Lines written to `security.log` by another program (for example the `RESTORE_VERIFIED` line from `verify_restore.py`) are reported as `INSERTED`, because only the app is trusted to write the log. `verify_logs.py` prints the text of each inserted line so you can see whether it is legitimate.
+- To reset the logs for a demo, delete `security.log` **and** `security.chain` together. Keep the same `LOG_HMAC_KEY`.
+- Limitation: if someone deletes the last lines of **both** files, that cannot be seen from the files alone. Keeping a copy of the last chain hash somewhere else would fix this.
+
+### 3. Alerts dashboard: `/admin/alerts`
+
+Log in as `admin` and click **Security Alerts** in the sidebar (only admins see the link), or open http://127.0.0.1:5000/admin/alerts.
+
+- Shows `alerts.log` as a table (time, IP, user, severity, rule, details), newest first, with a colour per severity.
+- Has counts per severity and ALL / LOW / MEDIUM / HIGH filter buttons, and refreshes itself every 10 seconds.
+- Every value is HTML-escaped by Jinja, so text in the log cannot inject HTML or scripts.
+- An employee gets **403 Access denied**. A logged-out user is sent to the login page. Both are logged as `UNAUTHORIZED_ACCESS` (`endpoint=/admin/alerts`), so `rule_unauthorized_access` detects them.
+
+### Demo (PowerShell)
+
+```powershell
+python app.py                                   # terminal 1
+python detect.py --watch                        # terminal 2 (leave it open)
+python unauthorized_access.py                   # terminal 3 -> LOW/MEDIUM alerts appear live in terminal 2
+python brute_force.py habiba                    #            -> MEDIUM + HIGH
+python data_tamper.py                           #            -> MEDIUM (blocked writes)
+python verify_logs.py                           #            -> LOG INTEGRITY OK
+# tamper with a COPY of the log
+Copy-Item security.log tampered.log
+(Get-Content tampered.log) | ForEach-Object -Begin {$i=0} -Process { $i++; if ($i -eq 20) { $_ + ' EDITED' } elseif ($i -ne 30) { $_ } } | Set-Content tampered.log
+python verify_logs.py --log tampered.log --chain security.chain   # -> MODIFIED line 20, DELETED line 30, TAMPERED
+# dashboard: browser -> http://127.0.0.1:5000/admin/alerts  (admin / admin123)
+```
 
 ---
 

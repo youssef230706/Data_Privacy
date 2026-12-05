@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  {% if not denied %}<meta http-equiv="refresh" content="10" />{% endif %}
+  <title>Security Alerts — Employee Management System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Security alerts dashboard (Alyaa). Every value comes from alerts.log and is
+       auto-escaped by Jinja: nothing here uses |safe. -->
+  <style>
+    * { box-sizing:border-box; margin:0; padding:0; }
+    :root {
+      --ink:#0d0f14; --ink-2:#1a1d26; --ink-3:#252936; --rule:#2e3347; --rule-light:#3d4261;
+      --muted-3:#4e5470; --muted-2:#7a8099; --muted-1:#a8afc7; --text:#e4e8f4; --bright:#fff;
+      --accent:#5b7cfa; --accent-dim:rgba(91,124,250,.12); --purple:#a07cf0;
+      --amber:#f5a623; --amber-dim:rgba(245,166,35,.13);
+      --red:#f25c5c;   --red-dim:rgba(242,92,92,.14);
+      --low:#5b9cfa;   --low-dim:rgba(91,156,250,.13);
+    }
+    html,body { min-height:100%; }
+    body { font-family:'Inter',system-ui,'Segoe UI',sans-serif; color:var(--text); font-size:14px;
+      background:linear-gradient(120deg,#0d0f14 80%,#1d2240 100%); -webkit-font-smoothing:antialiased;
+      display:flex; min-height:100vh; }
+
+    /* sidebar (same look as the main app) */
+    .sidebar { width:240px; min-width:240px; background:var(--ink-2); border-right:1px solid var(--rule);
+      display:flex; flex-direction:column; position:relative; }
+    .sidebar::before { content:''; position:absolute; top:0; left:0; right:0; height:3px;
+      background:linear-gradient(90deg,var(--accent),var(--purple)); }
+    .brand { display:flex; align-items:center; gap:11px; padding:26px 20px 20px; border-bottom:1px solid var(--rule); }
+    .brand-mark { width:36px; height:36px; border-radius:9px; background:var(--accent-dim); color:var(--accent);
+      border:1px solid rgba(91,124,250,.3); display:flex; align-items:center; justify-content:center; }
+    .brand-mark svg { width:16px; height:16px; }
+    .brand-name { font-size:14px; font-weight:600; color:var(--bright); }
+    .brand-sub { font-size:10.5px; color:var(--muted-3); margin-top:3px; letter-spacing:.04em; text-transform:uppercase; }
+    .nav { padding:18px 12px; }
+    .nav-label { font-size:10px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; color:var(--muted-3); padding:0 8px 8px; }
+    .nav a { display:flex; align-items:center; gap:10px; padding:9px 10px; border-radius:6px; color:var(--muted-2);
+      text-decoration:none; font-size:13.5px; margin-bottom:2px; transition:background .15s,color .15s; }
+    .nav a svg { width:16px; height:16px; }
+    .nav a:hover { background:var(--ink-3); color:var(--text); }
+    .nav a.active { background:linear-gradient(135deg,#5b7cfa,#a07cf0); color:#fff; box-shadow:0 6px 16px rgba(91,124,250,.4); }
+    .side-foot { margin-top:auto; padding:14px 20px; border-top:1px solid var(--rule); font-size:12px; color:var(--muted-2); }
+    .side-foot a { color:var(--muted-1); text-decoration:none; }
+    .side-foot a:hover { color:var(--accent); }
+
+    /* main */
+    main { flex:1; min-width:0; padding:30px 34px 40px; }
+    .head { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:22px; }
+    .eyebrow { font-size:11px; font-weight:700; letter-spacing:.2em; color:#8ea2ff; margin-bottom:8px; }
+    h1 { font-size:26px; font-weight:800; letter-spacing:-.5px; color:var(--bright); }
+    .sub { color:var(--muted-2); margin-top:6px; font-size:13px; }
+    .live { display:inline-flex; align-items:center; gap:8px; font-size:12px; color:var(--muted-1);
+      background:var(--ink-2); border:1px solid var(--rule); border-radius:999px; padding:6px 12px; }
+    .live i { width:8px; height:8px; border-radius:50%; background:#34c98b; box-shadow:0 0 0 0 rgba(52,201,139,.6); animation:pulse 2s infinite; }
+    @keyframes pulse { 70% { box-shadow:0 0 0 8px rgba(52,201,139,0); } 100% { box-shadow:0 0 0 0 rgba(52,201,139,0); } }
+
+    .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:22px; }
+    .stat { background:var(--ink-2); border:1px solid var(--rule); border-radius:12px; padding:16px 18px; border-top:3px solid var(--rule-light); }
+    .stat .n { font-size:28px; font-weight:800; letter-spacing:-.5px; color:var(--bright); }
+    .stat .l { font-size:12px; color:var(--muted-2); margin-top:2px; text-transform:uppercase; letter-spacing:.08em; font-weight:600; }
+    .stat.total { border-top-color:var(--accent); }
+    .stat.low { border-top-color:var(--low); }   .stat.low .n { color:var(--low); }
+    .stat.medium { border-top-color:var(--amber); } .stat.medium .n { color:var(--amber); }
+    .stat.high { border-top-color:var(--red); }  .stat.high .n { color:var(--red); }
+
+    .filters { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+    .filters a { text-decoration:none; font-size:12.5px; font-weight:600; padding:7px 14px; border-radius:999px;
+      background:var(--ink-2); color:var(--muted-1); border:1px solid var(--rule); transition:all .15s; }
+    .filters a:hover { border-color:var(--rule-light); color:var(--text); }
+    .filters a.on { background:linear-gradient(135deg,#5b7cfa,#a07cf0); color:#fff; border-color:transparent; }
+    .filters a .c { opacity:.75; margin-left:4px; }
+
+    .card { background:var(--ink-2); border:1px solid var(--rule); border-radius:12px; overflow:hidden; }
+    .table-wrap { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; }
+    th { text-align:left; font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--muted-2);
+      padding:12px 16px; background:var(--ink-3); border-bottom:1px solid var(--rule); white-space:nowrap; }
+    td { padding:11px 16px; border-bottom:1px solid var(--rule); vertical-align:top; color:var(--text); }
+    tr:last-child td { border-bottom:none; }
+    td.mono { font-family:'DM Mono',ui-monospace,Consolas,monospace; font-size:12.5px; color:var(--muted-1); white-space:nowrap; }
+    td.details { color:var(--muted-1); word-break:break-word; }
+    tr.sev-low    td:first-child { box-shadow:inset 3px 0 0 var(--low); }
+    tr.sev-medium td:first-child { box-shadow:inset 3px 0 0 var(--amber); }
+    tr.sev-high   td:first-child { box-shadow:inset 3px 0 0 var(--red); }
+    tr.sev-high { background:rgba(242,92,92,.04); }
+    .badge { display:inline-block; font-size:11px; font-weight:700; letter-spacing:.06em; padding:3px 10px; border-radius:999px; }
+    .badge.low { background:var(--low-dim); color:var(--low); }
+    .badge.medium { background:var(--amber-dim); color:var(--amber); }
+    .badge.high { background:var(--red-dim); color:var(--red); }
+    .rule { display:inline-block; font-size:12px; padding:2px 8px; border-radius:6px; background:var(--ink-3); color:var(--muted-1); white-space:nowrap; }
+    .empty { padding:40px 20px; text-align:center; color:var(--muted-2); }
+    .empty code { background:var(--ink-3); padding:2px 7px; border-radius:5px; color:var(--muted-1); }
+    .foot { margin-top:12px; font-size:12px; color:var(--muted-3); }
+
+    /* refused page */
+    .denied { margin:auto; max-width:440px; text-align:center; padding:40px 24px; }
+    .denied .tile { width:62px; height:62px; margin:0 auto 22px; border-radius:16px; display:flex; align-items:center; justify-content:center;
+      background:var(--red-dim); border:1px solid rgba(242,92,92,.35); color:var(--red); }
+    .denied .tile svg { width:28px; height:28px; }
+    .denied h1 { font-size:28px; }
+    .denied p { color:var(--muted-2); margin:10px 0 24px; line-height:1.6; }
+    .btn { display:inline-block; text-decoration:none; color:#fff; font-weight:600; padding:11px 20px; border-radius:10px;
+      background:linear-gradient(135deg,var(--accent),var(--purple)); box-shadow:0 8px 20px rgba(91,124,250,.35); }
+
+    @media (max-width: 900px) {
+      body { flex-direction:column; }
+      .sidebar { width:auto; min-width:0; }
+      .side-foot { display:none; }
+      main { padding:22px 16px 32px; }
+      .stats { grid-template-columns:repeat(2,1fr); }
+    }
+    @media (prefers-reduced-motion: reduce) { .live i { animation:none; } }
+  </style>
+</head>
+<body>
+{% if denied %}
+  <div class="denied">
+    <div class="tile">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+    </div>
+    <h1>Access denied</h1>
+    <p>The security alerts dashboard is for administrators only.<br>This attempt has been logged.</p>
+    <a class="btn" href="/">Back to workspace</a>
+  </div>
+{% else %}
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">ShubhamCorp</div>
+        <div class="brand-sub">Employee Management</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-label">Workspace</div>
+      <a href="/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        Back to workspace
+      </a>
+      <div class="nav-label" style="margin-top:14px">Security</div>
+      <a href="/admin/alerts" class="active">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        Security Alerts
+      </a>
+    </nav>
+    <div class="side-foot">Signed in as <strong>{{ user }}</strong> · <a href="/logout">Log out</a></div>
+  </aside>
+
+  <main>
+    <div class="head">
+      <div>
+        <div class="eyebrow">INTRUSION DETECTION</div>
+        <h1>Security Alerts</h1>
+        <div class="sub">Alerts from <code>alerts.log</code> (detect.py), newest first.</div>
+      </div>
+      <span class="live"><i></i>Auto-refresh every 10 s · updated {{ updated }}</span>
+    </div>
+
+    <div class="stats">
+      <div class="stat total"><div class="n">{{ total }}</div><div class="l">Total</div></div>
+      <div class="stat low"><div class="n">{{ counts['LOW'] }}</div><div class="l">Low</div></div>
+      <div class="stat medium"><div class="n">{{ counts['MEDIUM'] }}</div><div class="l">Medium</div></div>
+      <div class="stat high"><div class="n">{{ counts['HIGH'] }}</div><div class="l">High</div></div>
+    </div>
+
+    <div class="filters">
+      <a href="/admin/alerts" class="{{ 'on' if severity == 'ALL' }}">ALL<span class="c">{{ total }}</span></a>
+      {% for s in severities %}
+      <a href="/admin/alerts?severity={{ s }}" class="{{ 'on' if severity == s }}">{{ s }}<span class="c">{{ counts[s] }}</span></a>
+      {% endfor %}
+    </div>
+
+    <div class="card">
+      {% if alerts %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time</th><th>IP</th><th>User</th><th>Severity</th><th>Rule</th><th>Details</th></tr></thead>
+          <tbody>
+          {% for a in alerts %}
+            <tr class="sev-{{ a.severity|lower }}">
+              <td class="mono">{{ a.time }}</td>
+              <td class="mono">{{ a.ip }}</td>
+              <td>{{ a.user }}</td>
+              <td><span class="badge {{ a.severity|lower }}">{{ a.severity }}</span></td>
+              <td><span class="rule">{{ a.rule }}</span></td>
+              <td class="details">{{ a.details }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty">
+        {% if total %}No {{ severity }} alerts.{% else %}No alerts yet. Run <code>python detect.py</code> or <code>python detect.py --watch</code>.{% endif %}
+      </div>
+      {% endif %}
+    </div>
+    <div class="foot">Showing {{ alerts|length }} of {{ total }} alert(s){% if severity != 'ALL' %} · filter: {{ severity }}{% endif %}</div>
+  </main>
+{% endif %}
+</body>
+</html>
